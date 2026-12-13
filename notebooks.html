@@ -1,0 +1,50 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Code notebooks — Transformers, Visually</title>
+<link rel="icon" type="image/svg+xml" href="assets/favicon.svg">
+<link rel="canonical" href="https://transformersarch.github.io/notebooks.html">
+<meta name="theme-color" content="#070b14">
+<meta property="og:type" content="website"><meta property="og:url" content="https://transformersarch.github.io/notebooks.html"><meta property="og:title" content="Code notebooks — Transformers, Visually">
+<meta property="og:description" content="Runnable companion notebooks: attention from scratch, a tiny GPT in PyTorch, LoRA and quantization, and speculative decoding, with Colab links."><meta property="og:image" content="https://transformersarch.github.io/assets/og.png"><meta name="twitter:card" content="summary_large_image">
+<meta name="description" content="Runnable companion notebooks: attention from scratch, a tiny GPT in PyTorch, LoRA and quantization, and speculative decoding, with Colab links.">
+<link rel="stylesheet" href="assets/vendor/katex/katex.min.css">
+<script defer src="assets/vendor/katex/katex.min.js"></script>
+<script defer src="assets/vendor/katex/auto-render.min.js"></script>
+<link rel="stylesheet" href="assets/css/style.css">
+<script defer src="assets/js/glossary-data.js"></script>
+<script defer src="assets/js/common.js"></script>
+
+</head>
+<body>
+<header class="hero">
+  <div class="eyebrow">Reference · runnable code</div>
+  <h1><span class="grad-text">Code notebooks</span></h1>
+  <p class="lead">The interactive pages show what happens; these notebooks show how to write it. Each one is short, self-contained and executed end-to-end before publishing. Open one in Google Colab with a single click, or download it and run it locally.</p>
+</header>
+<div class="layout">
+<aside class="toc"></aside>
+<main class="content">
+<section>
+  <h2 id="list">Notebooks</h2>
+  <div class="notes-grid">
+    <div class="note-card"><h4><span class="icon q">01</span>Attention from scratch</h4><p>NumPy only. A stable softmax, scaled dot-product attention, causal masks, why √dₖ matters, multi-head attention, and the online-softmax trick behind FlashAttention, each checked against a slow reference.</p>
+      <p><a class="btn primary" href="https://colab.research.google.com/github/TransformersArch/TransformersArch.github.io/blob/main/notebooks/01_attention_from_scratch.ipynb" target="_blank" rel="noopener">Open in Colab</a> <a class="btn" href="notebooks/01_attention_from_scratch.ipynb" download>Download</a></p><p class="small muted">Pairs with <a href="attention.html">Attention</a>.</p></div>
+    <div class="note-card"><h4><span class="icon k">02</span>Tiny GPT in PyTorch</h4><p>The <a href="tinygpt.html">in-browser model</a> rewritten with autograd and <code>scaled_dot_product_attention</code>. It trains a ~2.7M-parameter character model on Tiny Shakespeare in minutes on a Colab GPU.</p>
+      <p><a class="btn primary" href="https://colab.research.google.com/github/TransformersArch/TransformersArch.github.io/blob/main/notebooks/02_tiny_gpt_pytorch.ipynb" target="_blank" rel="noopener">Open in Colab</a> <a class="btn" href="notebooks/02_tiny_gpt_pytorch.ipynb" download>Download</a></p><p class="small muted">Pairs with <a href="tinygpt.html">Tiny GPT</a> and <a href="architecture.html">Architecture</a>.</p></div>
+    <div class="note-card"><h4><span class="icon v">03</span>LoRA &amp; quantization</h4><p>A LoRA layer that learns a rank-4 update with 3% of the parameters and merges back into W. Then absmax and zero-point quantization with group sizes, and how outliers ruin per-tensor scales.</p>
+      <p><a class="btn primary" href="https://colab.research.google.com/github/TransformersArch/TransformersArch.github.io/blob/main/notebooks/03_lora_and_quantization.ipynb" target="_blank" rel="noopener">Open in Colab</a> <a class="btn" href="notebooks/03_lora_and_quantization.ipynb" download>Download</a></p><p class="small muted">Pairs with <a href="training.html">Fine-tune · Distil · Quantize</a>.</p></div>
+    <div class="note-card"><h4><span class="icon o">04</span>Speculative decoding is exact</h4><p>NumPy simulation of draft-then-verify sampling. It confirms empirically that the output matches the target distribution and that tokens per call follow (1−α^(γ+1))/(1−α).</p>
+      <p><a class="btn primary" href="https://colab.research.google.com/github/TransformersArch/TransformersArch.github.io/blob/main/notebooks/04_speculative_decoding.ipynb" target="_blank" rel="noopener">Open in Colab</a> <a class="btn" href="notebooks/04_speculative_decoding.ipynb" download>Download</a></p><p class="small muted">Pairs with <a href="advanced.html#speculative">Advanced techniques</a>.</p></div>
+  </div>
+  <h3 id="local">Running locally</h3>
+  <p>With <a href="https://docs.astral.sh/uv/" target="_blank" rel="noopener">uv</a>, no environment setup is needed:</p>
+  <pre>uv run --with jupyter --with numpy --with torch jupyter lab notebooks/</pre>
+  <p class="small muted">The Tiny GPT notebook reads a <code>STEPS</code> environment variable (default 2000). Use a few hundred steps on a CPU.</p>
+</section>
+</main>
+</div>
+</body>
+</html>

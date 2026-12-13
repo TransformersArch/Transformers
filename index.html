@@ -8,13 +8,13 @@
 <link rel="canonical" href="https://transformersarch.github.io/">
 <meta name="theme-color" content="#070b14">
 <meta property="og:type" content="website"><meta property="og:url" content="https://transformersarch.github.io/"><meta property="og:title" content="Transformers, Visually — an interactive field guide">
-<meta property="og:description" content="Interactive, animated deep dives into Transformers: attention, multimodal generation, fine-tuning, distillation, quantization and V-JEPA."><meta name="twitter:card" content="summary">
+<meta property="og:description" content="Interactive, animated deep dives into Transformers: attention, multimodal generation, fine-tuning, distillation, quantization and V-JEPA."><meta property="og:image" content="https://transformersarch.github.io/assets/og.png"><meta name="twitter:card" content="summary_large_image">
 <meta name="description" content="An interactive, animated, deep-dive explanation of the Transformer architecture, attention, multimodal generation (audio, image, video), fine-tuning, distillation, quantization and V-JEPA.">
-<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
-<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
-<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
-<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&family=JetBrains+Mono:wght@400;500;700&display=swap">
+<link rel="stylesheet" href="assets/vendor/katex/katex.min.css">
+<script defer src="assets/vendor/katex/katex.min.js"></script>
+<script defer src="assets/vendor/katex/auto-render.min.js"></script>
 <link rel="stylesheet" href="assets/css/style.css">
+<script defer src="assets/js/glossary-data.js"></script>
 <script defer src="assets/js/common.js"></script>
 <script defer src="assets/js/home.js"></script>
 <style>
@@ -25,6 +25,11 @@
   .path li { counter-increment: s; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: .9rem 1rem; font-size: .92rem; color: var(--muted); }
   .path li::before { content: counter(s, decimal-leading-zero); display: block; font: 700 .8rem var(--mono); color: var(--k); margin-bottom: .2rem; }
   .path li b { color: var(--text); display: block; }
+  .feature .glyph { height: 120px; border-radius: 10px; margin-bottom: 1rem; display: grid; place-items: center; font: 800 2.6rem var(--mono); background: radial-gradient(120% 140% at 30% 0%, rgba(167,139,250,.22), rgba(34,211,238,.06) 60%, #080d19); color: var(--text); letter-spacing: -.02em; }
+  .feature .glyph.warm { background: radial-gradient(120% 140% at 30% 0%, rgba(245,165,36,.25), rgba(251,113,133,.06) 60%, #080d19); }
+  .feature .glyph.green { background: radial-gradient(120% 140% at 30% 0%, rgba(52,211,153,.22), rgba(34,211,238,.06) 60%, #080d19); }
+  .feature-grid h2.group { grid-column: 1 / -1; margin: 1.5rem 0 0; font-size: 1rem; letter-spacing: .14em; text-transform: uppercase; color: var(--dim); -webkit-text-fill-color: currentColor; background: none; }
+  .progress-wrap { max-width: 1180px; margin: 0 auto; padding: 0 clamp(1rem, 4vw, 3rem) 3rem; }
   .glance { max-width: 1180px; margin: 0 auto; padding: 0 clamp(1rem, 4vw, 3rem) 3rem; }
 </style>
 </head>
@@ -34,17 +39,19 @@
   <div class="eyebrow">An interactive field guide</div>
   <h1>Understand <span class="grad-text">Transformers</span><br>by seeing every number move.</h1>
   <p class="lead">From the first token embedding to diffusion transformers that make video, from LoRA and
-    quantization to V-JEPA world models. Each idea comes with an animation, the real maths worked out with
+    quantization to V-JEPA world models, reasoning, agents, state-space models and interpretability. Each idea comes with an animation, the real maths worked out with
     real numbers, and widgets you can play with.</p>
   <div class="btn-group">
     <a class="btn primary" href="architecture.html">Start with the architecture →</a>
     <a class="btn" href="attention.html">Jump to attention</a>
+    <a class="btn" href="tinygpt.html">Train a GPT now ▶</a>
   </div>
   <canvas id="heroCanvas" aria-label="Animated attention between the words of a sentence"></canvas>
   <p class="muted small center">Live: the word in <span class="q">amber</span> is the <i>query</i>. Arc thickness is how much attention it pays to every other word. The pronoun "it" resolves to "animal".</p>
 </header>
 
 <section class="feature-grid">
+  <h2 class="group">Foundations &amp; modalities</h2>
   <a class="feature reveal" href="architecture.html">
     <canvas data-mini="arch"></canvas>
     <span class="num">01</span>
@@ -85,6 +92,85 @@
       the EMA target encoder, collapse, attentive probing, V-JEPA 2 and action-conditioned planning.</p>
     <span class="go">Predict the unseen →</span>
   </a>
+  <a class="feature reveal" href="tinygpt.html">
+    <div class="glyph green">▶ GPT</div>
+    <span class="num">06</span>
+    <h3>Train a GPT in your browser</h3>
+    <p>Design a Transformer, train it live on Shakespeare, names, arithmetic or your own text, and watch the loss
+      fall, samples improve, attention heads specialise and character embeddings organise themselves.</p>
+    <span class="go">Press train →</span>
+  </a>
+
+  <h2 class="group">Training &amp; efficiency</h2>
+  <a class="feature reveal" href="scaling.html">
+    <div class="glyph">C ≈ 6ND</div>
+    <span class="num">07</span>
+    <h3>Scaling laws &amp; distributed training</h3>
+    <p>Chinchilla IsoFLOP curves, over-training for cheap inference, training-time and cost calculators, and animated
+      data/FSDP/tensor/pipeline/expert/context parallelism. Also ZeRO memory, rooflines and MFU.</p>
+    <span class="go">Scale it up →</span>
+  </a>
+  <a class="feature reveal" href="advanced.html">
+    <div class="glyph warm">MoE · MLA</div>
+    <span class="num">08</span>
+    <h3>Advanced techniques</h3>
+    <p>MoE routing and load balancing, RoPE scaling (PI, NTK, YaRN), speculative decoding proven exact,
+      multi-head latent attention, multi-token prediction, μP, Muon and friends, and model merging.</p>
+    <span class="go">Open the toolbox →</span>
+  </a>
+
+  <h2 class="group">Frontier</h2>
+  <a class="feature reveal" href="reasoning.html">
+    <div class="glyph">∴ think</div>
+    <span class="num">09</span>
+    <h3>Reasoning &amp; test-time compute</h3>
+    <p>Why chain of thought adds computation, self-consistency vs best-of-N, process reward models guiding tree
+      search, RL from verifiable rewards (o1, R1, GRPO) and test-time scaling.</p>
+    <span class="go">Think longer →</span>
+  </a>
+  <a class="feature reveal" href="rag-agents.html">
+    <div class="glyph green">RAG ⇄ tools</div>
+    <span class="num">10</span>
+    <h3>RAG &amp; agents</h3>
+    <p>A real in-browser retriever (TF-IDF, BM25, hybrid RRF), chunking, IVF vector indexes, reranking, a ReAct agent
+      with live tools, and the Model Context Protocol message by message.</p>
+    <span class="go">Retrieve &amp; act →</span>
+  </a>
+  <a class="feature reveal" href="ssm.html">
+    <div class="glyph">hₜ = Āhₜ₋₁</div>
+    <span class="num">11</span>
+    <h3>State-space models</h3>
+    <p>Linear attention's associativity trick, S4, Mamba's selective scan, parallel prefix scans, Mamba-2 duality,
+      DeltaNet and RWKV, the recall trade-off, and why hybrids are winning.</p>
+    <span class="go">Go linear →</span>
+  </a>
+  <a class="feature reveal" href="interpretability.html">
+    <div class="glyph warm">⌖ features</div>
+    <span class="num">12</span>
+    <h3>Mechanistic interpretability</h3>
+    <p>Superposition and a sparse autoencoder, both trained live. The residual stream, logit lens, activation patching,
+      induction heads, circuits and steering vectors.</p>
+    <span class="go">Look inside →</span>
+  </a>
+  <a class="feature reveal" href="evaluation.html">
+    <div class="glyph">± 95%</div>
+    <span class="num">13</span>
+    <h3>Evaluation &amp; safety</h3>
+    <p>Error bars for benchmarks, contamination detection, LLM-judge biases, Elo vs Bradley–Terry, calibration and
+      hallucination, refusal trade-offs, jailbreaks and frontier risk evaluations.</p>
+    <span class="go">Measure carefully →</span>
+  </a>
+
+  <h2 class="group">Reference</h2>
+  <a class="feature reveal" href="glossary.html"><div class="glyph green">A–Z</div><h3>Glossary</h3><p>100+ terms with one-line definitions. Every term links to its deep dive and shows a tooltip across the site.</p><span class="go">Look it up →</span></a>
+  <a class="feature reveal" href="references.html"><div class="glyph">arXiv</div><h3>References</h3><p>The primary sources behind every page, grouped by topic and searchable.</p><span class="go">Read the papers →</span></a>
+  <a class="feature reveal" href="notebooks.html"><div class="glyph warm">.ipynb</div><h3>Code notebooks</h3><p>Runnable PyTorch and NumPy companions: attention from scratch, a tiny GPT, LoRA + quantization, speculative decoding.</p><span class="go">Open in Colab →</span></a>
+</section>
+
+<section class="progress-wrap reveal">
+  <h2>Your progress</h2>
+  <p class="muted small">Stored only in this browser. Pages you've visited and quiz scores appear here. <button class="btn small" id="progReset">reset</button></p>
+  <div class="progress-grid" id="progressGrid"></div>
 </section>
 
 <section class="path reveal">
@@ -97,6 +183,9 @@
     <li><b>Other modalities</b>Patches, spectrogram frames and codec codes are just more tokens.</li>
     <li><b>Adaptation</b>Make a model specialised, smaller and cheaper to run.</li>
     <li><b>World models</b>Learn by predicting representations, not pixels.</li>
+    <li><b>Scale</b>Scaling laws decide size and data; parallelism makes it fit.</li>
+    <li><b>Think &amp; act</b>Reasoning, retrieval and tools turn a model into a system.</li>
+    <li><b>Understand &amp; verify</b>Open the black box and measure what it really does.</li>
   </ol>
 </section>
 

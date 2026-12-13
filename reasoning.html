@@ -1,0 +1,193 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Reasoning &amp; test-time compute — Transformers, Visually</title>
+<link rel="icon" type="image/svg+xml" href="assets/favicon.svg">
+<link rel="canonical" href="https://transformersarch.github.io/reasoning.html">
+<meta name="theme-color" content="#070b14">
+<meta property="og:type" content="website"><meta property="og:url" content="https://transformersarch.github.io/reasoning.html"><meta property="og:title" content="Reasoning &amp; test-time compute — Transformers, Visually">
+<meta property="og:description" content="Chain of thought, self-consistency, process reward models, search, RL from verifiable rewards and test-time compute scaling, with live simulations."><meta property="og:image" content="https://transformersarch.github.io/assets/og.png"><meta name="twitter:card" content="summary_large_image">
+<meta name="description" content="Chain of thought, self-consistency, process reward models, search, RL from verifiable rewards and test-time compute scaling, with live simulations.">
+<link rel="stylesheet" href="assets/vendor/katex/katex.min.css">
+<script defer src="assets/vendor/katex/katex.min.js"></script>
+<script defer src="assets/vendor/katex/auto-render.min.js"></script>
+<link rel="stylesheet" href="assets/css/style.css">
+<script defer src="assets/js/glossary-data.js"></script>
+<script defer src="assets/js/common.js"></script>
+<script defer src="assets/js/reasoning.js"></script>
+
+</head>
+<body>
+<header class="hero">
+  <div class="eyebrow">Frontier · thinking at inference time</div>
+  <h1><span class="grad-text">Reasoning</span> &amp; test-time compute</h1>
+  <p class="lead">For years the main lever on capability was <i>training</i> compute: bigger models, more data. Since 2024 a second lever has dominated the frontier: letting a model <b>think longer at inference time</b>. Long chains of thought, sampling many answers, checking them with verifiers and searching over steps are all trained with reinforcement learning on problems whose answers can be checked. This page explains why it works, with the maths and simulations behind it.</p>
+</header>
+
+<div class="layout">
+<aside class="toc"></aside>
+<main class="content">
+
+<section>
+  <span class="section-num">01</span>
+  <h2 id="why">Why thinking out loud helps a Transformer</h2>
+  <p>A Transformer does a <b>fixed amount of computation per token</b>: L layers, each a constant-depth circuit. However big the model, the number of <i>serial</i> steps between reading the question and emitting the first answer token is bounded by its depth. Theory makes this precise. Fixed-depth Transformers with bounded precision sit roughly in the circuit class <b>TC⁰</b>, which is believed unable to solve inherently sequential problems (composing many permutations, evaluating deep formulas, tracking long state) in a single pass. Allowing a polynomial number of chain-of-thought steps lifts them to far stronger classes (Merrill &amp; Sabharwal, 2023; Feng et al., 2023; Li et al., 2024).</p>
+  <div class="two-col">
+    <div class="card"><h4>Direct answer</h4><p>Serial depth = L (e.g. 32–128 layers). Fine for recall and pattern-matching; brittle for multi-step arithmetic, logic and planning.</p></div>
+    <div class="card"><h4>Chain of thought</h4><p>Serial depth = L × (number of generated tokens). Each token's output is fed back as input, so the context becomes a <b>scratchpad</b>, a tape the model can read and write.</p></div>
+  </div>
+  <div class="callout idea"><b>Intuition.</b> Tokens are the unit of thought. Generating them costs compute, and that compute is exactly what you buy when you let the model "think".</div>
+</section>
+
+<section>
+  <span class="section-num">02</span>
+  <h2 id="cot">Chain of thought, step by step</h2>
+  <p>Wei et al. (2022) showed that few-shot examples containing worked reasoning dramatically improve large models on maths word problems. Kojima et al. (2022) found that even the zero-shot phrase <i>"Let's think step by step"</i> helps. Nye et al. (2021) had already shown that training on <b>scratchpads</b> lets models do long addition and program execution. Here is why: multi-digit addition, column by column.</p>
+  <div class="demo">
+    <span class="demo-title">Scratchpad addition</span>
+    <div class="controls"><button class="btn" id="cotNew">🎲 New numbers</button></div>
+    <div id="cotStepper"></div>
+  </div>
+  <ul>
+    <li><b>Emergent, not given:</b> CoT barely helped small models in 2022 and helped large ones a lot. Today models are <i>trained</i> to produce long reasoning (section 05).</li>
+    <li><b>Faithfulness caveat:</b> the written chain is not guaranteed to be the computation the model actually used. Studies that edit or truncate CoTs (Lanham et al., 2023; Turpin et al., 2023) find that models sometimes reach answers for unstated reasons. See <a href="interpretability.html">Interpretability</a>.</li>
+  </ul>
+</section>
+
+<section>
+  <span class="section-num">03</span>
+  <h2 id="self-consistency">Sample many, then aggregate: self-consistency &amp; best-of-N</h2>
+  <p>Sampling at temperature &gt; 0 gives different reasoning paths. If correct paths tend to <i>agree</i> while wrong ones scatter, a <b>majority vote</b> over N samples beats any single sample (Wang et al., 2023, "self-consistency"). With a <b>verifier</b> you can instead keep the best-scored answer (best-of-N). With a perfect checker, such as unit tests or a proof checker, you get <b>pass@N</b>, the ceiling.</p>
+  <div class="formula">$$P(\text{majority correct}) = \sum_{\text{counts}} \mathbb{1}\big[c_{\text{correct}} > \max_j c_{\text{wrong},j}\big]\;\text{Multinomial}(N; p, q_1,\dots,q_k), \qquad \text{pass@}N = 1-(1-p)^N$$</div>
+  <div class="demo">
+    <span class="demo-title">Aggregation simulator</span>
+    <div class="controls">
+      <label>single-sample accuracy p <input type="range" id="scP" min="0.05" max="0.9" step="0.01" value="0.35"><output for="scP"></output></label>
+      <label>distinct wrong answers <input type="range" id="scK" min="1" max="12" value="5"><output for="scK"></output></label>
+      <label>wrong-answer concentration <input type="range" id="scConc" min="0" max="1" step="0.05" value="0.3"><output for="scConc"></output></label>
+      <label>verifier accuracy <input type="range" id="scQ" min="0.5" max="1" step="0.01" value="0.8"><output for="scQ"></output></label>
+    </div>
+    <canvas id="scCanvas"></canvas>
+    <p class="caption" id="scStats"></p>
+  </div>
+  <div class="callout tip"><b>Play with it.</b> Majority voting works even when p &lt; 50%, as long as wrong answers are <i>spread out</i>. Raise the "concentration" so that one popular wrong answer dominates, and voting converges to the <i>wrong</i> answer. More samples then make it worse. This is the classic failure on trick questions. Verifier quality caps best-of-N: with a 60%-accurate verifier, more samples barely help.</div>
+  <h3 id="pass-at-k">Measuring it properly: unbiased pass@k</h3>
+  <p>To report pass@k, generate n ≥ k samples, count the c correct ones, and use the estimator of Chen et al. (2021, Codex), rather than plugging c/n into \(1-(1-p)^k\), which is biased:</p>
+  <div class="formula">$$\widehat{\text{pass@}k} = 1 - \binom{n-c}{k}\Big/\binom{n}{k}$$</div>
+  <div class="demo">
+    <span class="demo-title">pass@k calculator</span>
+    <div class="controls"><label>n samples <input type="number" id="pkN" value="200" min="1"></label><label>c correct <input type="number" id="pkC" value="23" min="0"></label><label>k <input type="number" id="pkK" value="10" min="1"></label></div>
+    <p id="pkOut" class="mono"></p>
+  </div>
+</section>
+
+<section>
+  <span class="section-num">04</span>
+  <h2 id="prm">Verifiers: outcome vs. process reward models</h2>
+  <div class="two-col">
+    <div class="card"><h4>ORM: outcome reward model</h4><p>Scores the <b>final answer</b> (or the whole solution). It is cheap to label: just check the answer. It gives no signal about <i>where</i> a chain went wrong, and it rewards lucky guesses reached by bad reasoning.</p></div>
+    <div class="card"><h4>PRM: process reward model</h4><p>Scores <b>every step</b>. Lightman et al. (2023, "Let's Verify Step by Step") labelled ~800k steps of maths solutions (PRM800K) and found process supervision beats outcome supervision for selecting solutions. It also enables <b>search</b>: prune bad partial chains early.</p></div>
+  </div>
+  <p>Below, a toy "reasoning" task: starting from 1, reach the target using the operations <code>+3</code>, <code>×2</code> and <code>−1</code> within a step budget. Each tree node is a partial solution. A noisy <b>PRM</b> scores partial states by estimated closeness to the goal. Compare blind <b>sampling</b> (8 random rollouts with a final-answer check), <b>greedy</b> decoding by PRM, <b>beam search</b> and <b>best-first</b> search. Raise the PRM noise and watch the guided searches degrade.</p>
+  <div class="demo">
+    <span class="demo-title">Search with a process reward model</span>
+    <div class="controls">
+      <span class="btn-group pill-tabs" id="srAlgo"><button class="btn" data-v="sample">sample ×8 + check</button><button class="btn" data-v="greedy">greedy (PRM)</button><button class="btn active" data-v="beam">beam search</button><button class="btn" data-v="best">best-first</button></span>
+    </div>
+    <div class="controls">
+      <label>target <input type="range" id="srTarget" min="5" max="40" value="22"><output for="srTarget"></output></label>
+      <label>max steps <input type="range" id="srDepth" min="3" max="6" value="5"><output for="srDepth"></output></label>
+      <label>beam width <input type="range" id="srBeam" min="1" max="6" value="2"><output for="srBeam"></output></label>
+      <label>PRM noise <input type="range" id="srNoise" min="0" max="5" step="0.1" value="1"><output for="srNoise"></output></label>
+      <button class="btn" id="srSeed">🎲 reseed</button>
+    </div>
+    <canvas id="srCanvas"></canvas>
+    <p class="caption" id="srStats"></p>
+  </div>
+  <p>This is the skeleton of tree-of-thoughts (Yao et al., 2023), PRM-guided beam search and MCTS-style decoding. In practice, Snell et al. (2024) found that the best strategy depends on difficulty. Easy problems favour <b>sequential revision</b> of one answer; hard problems favour <b>parallel search</b> with a PRM. A compute-optimal allocation can match a model ~14× larger on some problems.</p>
+  <div class="callout warn"><b>Reward hacking.</b> Any learned verifier can be exploited. Search pushes towards states the PRM <i>over</i>-scores, and the more you optimize against it, the more you find its errors (Goodhart's law). Ground-truth checkers (tests, symbolic maths, proof assistants such as Lean) are more robust. That is why maths and code lead reasoning progress.</div>
+</section>
+
+<section>
+  <span class="section-num">05</span>
+  <h2 id="rl-reasoning">Training reasoners with RL on verifiable rewards</h2>
+  <p>OpenAI's <b>o1</b> (Sept 2024) showed that performance improves smoothly with both RL training compute and thinking time. <b>DeepSeek-R1</b> (Jan 2025) published an open recipe:</p>
+  <ol>
+    <li><b>R1-Zero:</b> start from a base model and apply <a href="training.html#grpo">GRPO</a> with only <i>rule-based</i> rewards, namely answer correctness on maths and code plus a format reward for <code>&lt;think&gt;…&lt;/think&gt;</code>. There is no SFT and no learned reward model. Response length <i>grew on its own</i> during training, and behaviours such as re-checking and backtracking emerged (the paper's "aha moment"). Readability was poor, with language mixing.</li>
+    <li><b>R1:</b> a small "cold-start" SFT on curated long CoTs, then reasoning RL, then rejection-sampling SFT on broad data, then a final RL stage for helpfulness and harmlessness.</li>
+    <li><b>Distillation:</b> SFT of smaller dense models (1.5B–70B) on ~800k R1-generated samples. These students beat RL applied directly to models of the same size, showing that big-model reasoning patterns transfer via data (<a href="training.html#distillation">distillation</a>).</li>
+  </ol>
+  <div class="formula">$$\text{GRPO:}\quad A_i = \frac{r_i - \operatorname{mean}(r_{1..G})}{\operatorname{std}(r_{1..G})},\qquad \mathcal{J} = \mathbb{E}\Big[\tfrac{1}{G}\textstyle\sum_i \min\!\big(\rho_i A_i,\ \operatorname{clip}(\rho_i,1\pm\epsilon)A_i\big)\Big] - \beta\, \mathrm{KL}(\pi_\theta\|\pi_{\text{ref}})$$</div>
+  <p>Here G answers are sampled per prompt and each is rewarded 1 if it is correct, else 0. The advantage is relative within the group, so no value network is needed. Prompts the model always or never solves give zero gradient. Curricula therefore aim for problems with intermediate pass rates.</p>
+  <div class="notes-grid">
+    <div class="note-card tip"><h4><span class="icon o">✦</span>RLVR in one line</h4><p><b>RL from verifiable rewards</b> replaces a learned preference model with a program that checks answers. It is cheap, precise and hard to hack, but only available where answers can be checked.</p></div>
+    <div class="note-card cap"><h4><span class="icon q">⌁</span>Does RL add new abilities?</h4><p>This is debated. Yue et al. (2025) find RLVR raises pass@1 but can <i>lower</i> pass@k at large k versus the base model. That suggests it mostly sharpens sampling towards solutions already within the base model's reach. Other work finds genuine expansion with long training.</p></div>
+    <div class="note-card limit"><h4><span class="icon r">⚠</span>Overthinking</h4><p>Reasoning models can spend thousands of tokens on "what is 2+3?". Length penalties, budget control and adaptive thinking modes are active research and product areas.</p></div>
+  </div>
+</section>
+
+<section>
+  <span class="section-num">06</span>
+  <h2 id="ttc">Test-time compute scaling</h2>
+  <p>Plot accuracy against the log of thinking tokens and you typically get a rising, roughly linear segment that eventually saturates. A larger model sits higher, but a smaller model with more thinking can overtake a larger one that answers quickly, especially on medium-difficulty problems. The curve below is illustrative; the qualitative shape matches reports from o1, R1 and s1.</p>
+  <div class="demo">
+    <span class="demo-title">Thinking budget vs. accuracy</span>
+    <div class="controls"><label>problem difficulty <input type="range" id="ttcDiff" min="0" max="1" step="0.01" value="0.5"><output for="ttcDiff"></output></label></div>
+    <canvas id="ttcCanvas"></canvas>
+  </div>
+  <ul>
+    <li><b>Budget forcing</b> (s1, Muennighoff et al., 2025). Fine-tune on just 1,000 curated reasoning traces, then control thinking length at inference time. Cut thinking off with an end-of-thinking token, or extend it by appending "Wait" whenever the model tries to stop. Longer forced thinking raised accuracy on competition maths.</li>
+    <li><b>Sequential vs. parallel</b>: one long chain (revise, backtrack) versus many short chains plus aggregation. Production systems mix both, as in "parallel thinking" modes that run several chains and merge them.</li>
+    <li><b>Compute-optimal inference</b>: for a fixed FLOP budget, a smaller model sampled more can beat a larger model sampled once (Snell et al., 2024; Wu et al., 2024, "inference scaling laws").</li>
+  </ul>
+</section>
+
+<section>
+  <span class="section-num">07</span>
+  <h2 id="serving-reasoners">What reasoning does to serving</h2>
+  <p>Reasoning shifts workloads from <b>prefill-heavy</b> (long prompt, short answer) to <b>decode-heavy</b> (short prompt, 5k–50k thinking tokens). Decode is memory-bandwidth-bound, so:</p>
+  <ul>
+    <li><b>KV cache dominates memory.</b> A 32k-token chain on a 70B GQA model needs ~10 GB of KV per sequence (see the <a href="attention.html#attn-field-notes">KV calculator</a>). This limits batch size, which limits throughput.</li>
+    <li><b>Latency is mostly thinking.</b> At 50 tok/s a 10k-token chain takes 200 s. This motivates <a href="advanced.html#speculative">speculative decoding</a>, <a href="advanced.html#mtp">multi-token prediction</a> and smaller distilled reasoners.</li>
+    <li><b>Cost scales with output tokens</b>, which are typically priced 3–5× input tokens. Thinking budgets are therefore an economic control as well.</li>
+  </ul>
+</section>
+
+<section class="field-notes">
+  <span class="section-num">08</span>
+  <h2 id="reasoning-field-notes">Field notes</h2>
+  <div class="notes-grid">
+    <div class="note-card limit"><h4><span class="icon r">⚠</span>Limitations</h4><ul>
+      <li>Gains concentrate in domains with checkable answers (maths, code, logic puzzles). Transfer to open-ended writing or judgement is weaker.</li>
+      <li>Written chains can be unfaithful, and models may hide reward hacking inside them. Monitoring CoTs is useful but fragile if you also train against the monitor.</li>
+      <li>Self-consistency needs an extractable final answer, so it does not apply directly to free-form text.</li>
+    </ul></div>
+    <div class="note-card tip"><h4><span class="icon o">✦</span>Tips &amp; tricks</h4><ul>
+      <li>With reasoning models, prompt <i>less</i>. Give the goal and constraints, not step-by-step instructions; few-shot CoT examples can hurt.</li>
+      <li>For evaluation, report pass@1 averaged over several samples, plus the sampling temperature. Single greedy runs have high variance.</li>
+      <li>Cheap win: majority vote over 5–10 samples on any task with a short, normalizable answer.</li>
+    </ul></div>
+    <div class="note-card myth"><h4><span class="icon v">✎</span>Anecdotes</h4><ul>
+      <li>"Let's think step by step" raised zero-shot accuracy of InstructGPT on MultiArith from 17.7% to 78.7% (Kojima et al., 2022). A single sentence was worth a model generation.</li>
+      <li>R1-Zero's paper quotes the model interrupting itself with "Wait, wait. Wait. That's an aha moment I can flag here." Re-evaluation behaviour emerged from pure RL.</li>
+    </ul></div>
+  </div>
+  <div class="quiz" id="q-reasoning"><script type="application/json">[
+    {"q":"Why can chain of thought increase what a fixed-size Transformer can compute?","o":["It adds parameters","Each generated token adds another full pass of serial computation and writes state into the context","It lowers the temperature","It increases the context window"],"a":1,"e":"Serial depth grows with the number of generated tokens, and the context acts as working memory."},
+    {"q":"Majority voting gets WORSE with more samples when…","o":["p < 0.5","one specific wrong answer is more likely than the correct one","the verifier is perfect","temperature is high"],"a":1,"e":"Voting converges to the mode of the answer distribution. If that mode is wrong, more samples lock it in."},
+    {"q":"A process reward model scores…","o":["only the final answer","each intermediate reasoning step","the prompt difficulty","the KL to the reference policy"],"a":1,"e":"PRMs give step-level feedback, which enables pruning partial chains during search."},
+    {"q":"In GRPO, a prompt where all G samples are correct contributes…","o":["the maximum gradient","zero advantage, so no policy gradient","a negative gradient","a KL-only gradient that is always zero too"],"a":1,"e":"Group-normalized advantages are all zero when rewards are identical (only the KL term remains). That is why curricula target intermediate difficulty."},
+    {"q":"You sampled n=10 solutions and c=1 is correct. Unbiased pass@10 is…","o":["10%","65%","100%","1%"],"a":2,"e":"With k=n, pass@k = 1 − C(9,10)/C(10,10) = 1 − 0 = 100%: at least one of the 10 was correct."}
+  ]</script></div>
+  <div class="nextprev">
+    <a href="advanced.html"><small>Previous</small>← Advanced techniques</a>
+    <a class="next" href="rag-agents.html"><small>Next</small>RAG &amp; agents →</a>
+  </div>
+</section>
+
+</main>
+</div>
+</body>
+</html>

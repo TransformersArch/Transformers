@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<!-- Source for assets/og.png. Regenerate with:
+     "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" --headless=new --screenshot=assets/og.png --window-size=1200,630 --hide-scrollbars file://$PWD/tools/og.html -->
+<html><head><meta charset="utf-8"><link rel="stylesheet" href="../assets/css/style.css">
+<style>
+  html, body { margin: 0; width: 1200px; height: 630px; overflow: hidden; background: radial-gradient(120% 120% at 80% 0%, #16213a 0%, #070b14 60%); }
+  .wrap { position: absolute; inset: 0; padding: 70px 80px; }
+  .eyebrow { font: 600 22px var(--mono); letter-spacing: .16em; color: #22d3ee; text-transform: uppercase; }
+  h1 { font: 900 92px/1.02 var(--sans); margin: 22px 0 18px; color: #e6ecf7; letter-spacing: -.03em; }
+  p { font: 500 28px/1.4 var(--sans); color: #93a3c0; max-width: 760px; margin: 0; }
+  .url { position: absolute; left: 80px; bottom: 56px; font: 600 24px var(--mono); color: #34d399; }
+  svg { position: absolute; right: 40px; bottom: 30px; }
+</style></head><body>
+<div class="wrap">
+  <div class="eyebrow">An interactive field guide</div>
+  <h1><span class="grad-text">Transformers,</span><br>Visually</h1>
+  <p>Attention, architecture, training, multimodal generation, reasoning, RAG, SSMs and interpretability, explained with live animations and real maths.</p>
+  <div class="url">transformersarch.github.io</div>
+</div>
+<svg width="430" height="300" viewBox="0 0 430 300" id="arcs"></svg>
+<script>
+  const words = ["The", "animal", "didn't", "cross", "because", "it", "was", "tired"], svg = document.getElementById("arcs");
+  const x = i => 25 + i * 54, y = 250, w = [.05, .62, .03, .04, .06, 0, .08, .12];
+  words.forEach((t, i) => { const e = document.createElementNS("http://www.w3.org/2000/svg", "text"); e.setAttribute("x", x(i)); e.setAttribute("y", y + 30); e.setAttribute("text-anchor", "middle"); e.setAttribute("fill", i === 5 ? "#f5a524" : "#93a3c0"); e.setAttribute("font-size", "15"); e.setAttribute("font-family", "Inter"); e.textContent = t; svg.append(e); });
+  w.forEach((a, i) => { if (i === 5) return; const p = document.createElementNS("http://www.w3.org/2000/svg", "path"), h = 40 + Math.abs(i - 5) * 32; p.setAttribute("d", `M ${x(5)} ${y} Q ${(x(5) + x(i)) / 2} ${y - h} ${x(i)} ${y}`); p.setAttribute("fill", "none"); p.setAttribute("stroke", i === 1 ? "#22d3ee" : "#a78bfa"); p.setAttribute("stroke-width", 1 + 14 * a); p.setAttribute("stroke-opacity", .35 + a); p.setAttribute("stroke-linecap", "round"); svg.append(p); });
+</script>
+</body></html>

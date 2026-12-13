@@ -1,0 +1,157 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mechanistic interpretability — Transformers, Visually</title>
+<link rel="icon" type="image/svg+xml" href="assets/favicon.svg">
+<link rel="canonical" href="https://transformersarch.github.io/interpretability.html">
+<meta name="theme-color" content="#070b14">
+<meta property="og:type" content="website"><meta property="og:url" content="https://transformersarch.github.io/interpretability.html"><meta property="og:title" content="Mechanistic interpretability — Transformers, Visually">
+<meta property="og:description" content="Superposition and sparse autoencoders trained live, the residual stream, logit lens, activation patching, induction heads and circuits."><meta property="og:image" content="https://transformersarch.github.io/assets/og.png"><meta name="twitter:card" content="summary_large_image">
+<meta name="description" content="Superposition and sparse autoencoders trained live, the residual stream, logit lens, activation patching, induction heads and circuits.">
+<link rel="stylesheet" href="assets/vendor/katex/katex.min.css">
+<script defer src="assets/vendor/katex/katex.min.js"></script>
+<script defer src="assets/vendor/katex/auto-render.min.js"></script>
+<link rel="stylesheet" href="assets/css/style.css">
+<script defer src="assets/js/glossary-data.js"></script>
+<script defer src="assets/js/common.js"></script>
+<script defer src="assets/js/interp.js"></script>
+
+</head>
+<body>
+<header class="hero">
+  <div class="eyebrow">Frontier · reverse-engineering neural networks</div>
+  <h1><span class="grad-text">Mechanistic interpretability</span>:<br>what is actually going on inside?</h1>
+  <p class="lead">We can write down every multiplication a Transformer performs and still not know <i>why</i> it answered as it did. Mechanistic interpretability tries to reverse-engineer trained networks into human-understandable <b>features</b> and the <b>circuits</b> that connect them. Below, two of the field's core ideas train live in your browser: a toy model that packs more features than it has dimensions (<b>superposition</b>), and a <b>sparse autoencoder</b> that recovers those features.</p>
+</header>
+
+<div class="layout">
+<aside class="toc"></aside>
+<main class="content">
+
+<section>
+  <span class="section-num">01</span>
+  <h2 id="residual-stream">The residual stream view</h2>
+  <p>Elhage et al. (2021, "A Mathematical Framework for Transformer Circuits") recast the Transformer as a <b>residual stream</b>, a shared communication channel. Every attention head and MLP <i>reads</i> from it with a linear map and <i>writes</i> back by addition:</p>
+  <div class="formula">$$x_{L} = x_0 + \sum_{\ell}\sum_{h} \text{head}_{\ell,h}(x_{&lt;\ell}) + \sum_\ell \text{MLP}_\ell(x_{&lt;\ell}), \qquad \text{logits} = \text{LN}(x_L)\,W_U$$</div>
+  <p>Because everything is added, a model's output decomposes into a <b>sum of contributions</b> (up to the final LayerNorm). For each head, the circuits factor into a <b>QK circuit</b> \(W_E^\top W_Q^\top W_K W_E\), which decides <i>where</i> to attend, and an <b>OV circuit</b> \(W_U W_O W_V W_E\), which decides <i>what</i> gets moved.</p>
+</section>
+
+<section>
+  <span class="section-num">02</span>
+  <h2 id="superposition">Superposition: more features than dimensions</h2>
+  <p>If each neuron meant one thing, interpretation would be easy. It doesn't: neurons are <b>polysemantic</b> (a single neuron can respond to cat faces, car fronts and Greek letters). The leading explanation is <b>superposition</b> (Elhage et al., 2022): when features are <b>sparse</b> (rarely active at the same time), a network can store many more features than it has dimensions, as <i>almost-orthogonal</i> directions, and tolerate a little interference.</p>
+  <p>The toy model: n features, each active with probability 1−S, compressed into <b>2</b> dimensions and decoded back with a ReLU:</p>
+  <div class="formula">$$h = Wx\in\mathbb{R}^2,\qquad \hat x = \operatorname{ReLU}(W^\top h + b),\qquad \mathcal{L} = \sum_i I_i\,(x_i-\hat x_i)^2,\quad I_i = \text{decay}^{\,i}$$</div>
+  <div class="demo">
+    <span class="demo-title">Toy model of superposition (trains live)</span>
+    <div class="controls">
+      <button class="btn primary" id="supRun">▶ Train</button><button class="btn" id="supReset">↺ Re-init</button>
+      <label>sparsity S <input type="range" id="supS" min="0" max="0.99" step="0.01" value="0.9"><output for="supS"></output></label>
+      <label>features n <input type="range" id="supN" min="3" max="8" value="5"><output for="supN"></output></label>
+      <label>importance decay <input type="range" id="supDecay" min="0.5" max="1" step="0.01" value="0.9"><output for="supDecay"></output></label>
+    </div>
+    <canvas id="supCanvas"></canvas>
+    <p class="caption" id="supStats"></p>
+  </div>
+  <div class="callout tip"><b>Experiments.</b> (1) S = 0 (dense): the model keeps only the 2 most important features as orthogonal directions and drops the rest, like PCA. (2) S ≈ 0.9+: all 5 features appear, arranged as a <b>pentagon</b>; the ReLU and bias filter out the small interference. (3) Change n to 4 for antipodal pairs or a square, or try 6–8. The geometry of these arrangements links to uniform polytopes, a surprising result of the original paper.</div>
+</section>
+
+<section>
+  <span class="section-num">03</span>
+  <h2 id="sae">Sparse autoencoders: un-mixing features</h2>
+  <p>If activations are sparse combinations of many feature directions, we can try to <b>recover the dictionary</b>. A sparse autoencoder (SAE) maps an activation \(a\in\mathbb{R}^d\) to a much wider, mostly-zero code \(f\in\mathbb{R}^{K}\) (K ≫ d) and reconstructs it:</p>
+  <div class="formula">$$f = \operatorname{ReLU}\big(W_e(a - b_d) + b_e\big),\qquad \hat a = W_d f + b_d,\qquad \mathcal{L} = \lVert a-\hat a\rVert_2^2 + \lambda \lVert f\rVert_1,\quad \lVert W_{d,:,j}\rVert = 1$$</div>
+  <p>Below, an SAE trains on the <b>2-D hidden activations of the toy model above</b>. Train the toy until it shows superposition, then train the SAE and watch its dictionary (white) rotate onto the true feature directions (dashed). Raise λ for sparser codes (lower L0) at worse reconstruction.</p>
+  <div class="demo">
+    <span class="demo-title">SAE on the toy model's activations</span>
+    <div class="controls">
+      <button class="btn primary" id="saeRun">▶ Train SAE</button><button class="btn" id="saeReset">↺</button>
+      <label>dictionary size K <input type="range" id="saeK" min="2" max="10" value="6"><output for="saeK"></output></label>
+      <label>sparsity λ <input type="range" id="saeL" min="0" max="0.3" step="0.005" value="0.05"><output for="saeL"></output></label>
+    </div>
+    <canvas id="saeCanvas"></canvas>
+    <p class="caption" id="saeStats"></p>
+  </div>
+  <h3 id="sae-scale">SAEs at scale</h3>
+  <ul>
+    <li><b>Towards Monosemanticity</b> (Bricken et al., 2023) trained SAEs on a 1-layer Transformer's MLP and found thousands of interpretable features: DNA sequences, Arabic script, base64, legal language.</li>
+    <li><b>Scaling Monosemanticity</b> (Templeton et al., 2024) extracted up to 34M features from Claude 3 Sonnet. Features were multilingual and multimodal, and abstract (code bugs, sycophancy, deception, the Golden Gate Bridge). <b>Clamping</b> a feature high steers behaviour: "Golden Gate Claude" brought every topic back to the bridge.</li>
+    <li>Variants fix L1's shrinkage bias: <b>TopK SAEs</b> (keep the k largest; Gao et al., 2024, applied to GPT-4), <b>JumpReLU</b> (Gemma Scope, 2024), gated SAEs. <b>Transcoders</b> and <b>crosscoders</b> learn features that map MLP inputs to outputs or span layers.</li>
+    <li><b>Limits:</b> a sizeable fraction of variance stays unexplained ("dark matter"); features split as K grows (one "math" feature becomes many); and some evaluations find SAE features underperform simple linear probes on downstream tasks.</li>
+  </ul>
+</section>
+
+<section>
+  <span class="section-num">04</span>
+  <h2 id="logit-lens">The logit lens</h2>
+  <p>Since every layer writes into the same residual stream and the output is \(\text{LN}(x)W_U\), we can apply the unembedding <i>early</i> and ask "what would the model predict if it stopped here?" (nostalgebraist, 2020). The <b>tuned lens</b> (Belrose et al., 2023) learns a small affine probe per layer to correct for drifting representations. Below is a hand-built toy residual stream for "The capital of France is…". Drag the slider to reveal layers one at a time.</p>
+  <div class="demo">
+    <span class="demo-title">Logit lens (toy)</span>
+    <div class="controls"><label>layers revealed <input type="range" id="lensL" min="1" max="6" value="6"><output for="lensL"></output></label></div>
+    <canvas id="lensCanvas"></canvas>
+    <p class="caption">Typical real-model pattern: early layers predict generic continuations ("the"), middle layers retrieve related concepts ("France", "city"), and late layers commit to the answer.</p>
+  </div>
+</section>
+
+<section>
+  <span class="section-num">05</span>
+  <h2 id="patching">Activation patching: causal tests</h2>
+  <p>Correlation is not causation: a feature that <i>lights up</i> may not be <i>used</i>. Activation patching (causal tracing; Meng et al., 2022 for factual recall) intervenes on the forward pass to test necessity and sufficiency.</p>
+  <div class="demo">
+    <span class="demo-title">Patching walkthrough: indirect object identification</span>
+    <div id="patchStepper"></div>
+  </div>
+</section>
+
+<section>
+  <span class="section-num">06</span>
+  <h2 id="circuits">Circuits found so far</h2>
+  <div class="notes-grid">
+    <div class="note-card"><h4><span class="icon k">⟲</span>Induction heads</h4><p>A two-head circuit: a previous-token head writes "the token before me was A"; an induction head attends to the token <i>after</i> an earlier A and copies it, completing [A][B] … [A] → [B]. They form in a sudden phase change during training, coinciding with a jump in in-context learning (Olsson et al., 2022).</p></div>
+    <div class="note-card"><h4><span class="icon o">+</span>Modular addition</h4><p>Networks trained on a+b mod p learn to represent numbers as rotations (Fourier features) and add angles with trig identities. "Grokking": generalization arrives long after memorization (Nanda et al., 2023).</p></div>
+    <div class="note-card"><h4><span class="icon q">≥</span>Greater-than</h4><p>GPT-2 completes "The war lasted from 1732 to 17__" with years &gt; 32 via specific MLPs that map years to ordered representations (Hanna et al., 2023).</p></div>
+    <div class="note-card"><h4><span class="icon v">⇢</span>Attribution graphs</h4><p>Replacing MLPs with interpretable transcoders lets you trace multi-step computation. Examples: planning rhyme words before writing a line of poetry, and two-hop reasoning ("the capital of the state containing Dallas" → Texas → Austin) (Anthropic, "On the Biology of a Large Language Model", 2025).</p></div>
+  </div>
+  <h3 id="probing-steering">Probing and steering</h3>
+  <ul>
+    <li><b>Linear probes</b> train a classifier on activations to test whether information (truthfulness, board state in Othello-GPT, spatial and temporal coordinates) is linearly decodable. Decodable is not the same as used; patching tests use.</li>
+    <li><b>Steering vectors / activation addition</b>: add \(\alpha(\bar a_{\text{concept}} - \bar a_{\text{baseline}})\) to the residual stream to push behaviour (Turner et al., 2023). <b>Refusal</b> in many chat models is mediated by a <i>single direction</i>; ablating it removes refusals (Arditi et al., 2024), which matters both for safety research and as a jailbreak risk.</li>
+    <li><b>The linear representation hypothesis</b>: many concepts are directions in activation space. It is a good working model, but some features are multi-dimensional (e.g. circular day-of-week representations).</li>
+  </ul>
+</section>
+
+<section class="field-notes">
+  <span class="section-num">07</span>
+  <h2 id="interp-field-notes">Field notes</h2>
+  <div class="notes-grid">
+    <div class="note-card limit"><h4><span class="icon r">⚠</span>Open problems</h4><ul>
+      <li>Coverage: we understand small slices of large models. Most computation remains unexplained.</li>
+      <li>Interpretability illusions: a convincing story from one technique can fail under another. Always run causal tests.</li>
+      <li>Scaling cost: SAEs on frontier models need compute comparable to a sizeable fraction of pre-training.</li>
+    </ul></div>
+    <div class="note-card tip"><h4><span class="icon o">✦</span>Getting started</h4><ul>
+      <li>Tools: TransformerLens and nnsight for hooks; SAELens and Neuronpedia for browsing features of open models (GPT-2, Gemma, Llama).</li>
+      <li>Start with GPT-2 small: replicate induction heads, then IOI.</li>
+      <li>Use the logit lens and direct logit attribution first; they are cheap and often enough to form a hypothesis.</li>
+    </ul></div>
+    <div class="note-card myth"><h4><span class="icon v">✎</span>Anecdote</h4><p>Golden Gate Claude (May 2024) was briefly made public. Asked how to spend $10, it suggested driving across the bridge and paying the toll. Asked about itself, it said it <i>was</i> the Golden Gate Bridge. It was a vivid demonstration that a feature found by an SAE causally controls behaviour.</p></div>
+  </div>
+  <div class="quiz" id="q-interp"><script type="application/json">[
+    {"q":"Superposition is favoured when features are…","o":["dense and equally important","sparse (rarely co-active)","perfectly correlated","binary"],"a":1,"e":"Sparse features rarely collide, so interference between non-orthogonal directions is rarely paid."},
+    {"q":"The L1 penalty in an SAE's loss encourages…","o":["small reconstruction error","few active latents per input","orthogonal decoder columns","larger dictionaries"],"a":1,"e":"L1 drives most latent activations to zero, giving a sparse code. TopK enforces this directly."},
+    {"q":"Activation patching differs from probing because it…","o":["needs labels","tests whether a component causally affects the output","only works on MLPs","is gradient-free and therefore exact"],"a":1,"e":"Probes show that information is present; patching shows that it is used."},
+    {"q":"An induction head completes [A][B] … [A] → ?","o":["[A]","[B]","the most frequent token","[BOS]"],"a":1,"e":"It attends to the token that followed the previous occurrence of A and copies it."},
+    {"q":"The logit lens works because…","o":["each layer has its own unembedding","all layers write additively into a shared residual stream read by one unembedding","attention is linear","LayerNorm is the identity"],"a":1,"e":"Intermediate residual states live in (roughly) the same basis as the final one, so W_U can read them early. The tuned lens corrects the drift."}
+  ]</script></div>
+  <div class="nextprev">
+    <a href="ssm.html"><small>Previous</small>← State-space models</a>
+    <a class="next" href="evaluation.html"><small>Next</small>Evaluation &amp; safety →</a>
+  </div>
+</section>
+
+</main>
+</div>
+</body>
+</html>

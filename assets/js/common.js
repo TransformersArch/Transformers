@@ -7,22 +7,37 @@
   const T = (window.T = {});
 
   /* ---------------- navigation (injected so every page stays in sync) ---- */
-  const PAGES = [
-    ["index.html", "Home"],
-    ["architecture.html", "Architecture"],
-    ["attention.html", "Attention"],
-    ["generative.html", "Audio · Image · Video"],
-    ["training.html", "Fine-tune · Distil · Quantize"],
-    ["vjepa.html", "V-JEPA"],
+  const NAV = [
+    ["Foundations", [["architecture.html", "Architecture", "Every block of the Transformer"], ["attention.html", "Attention", "Q, K, V computed by hand"], ["tinygpt.html", "Tiny GPT (live)", "Train a GPT in your browser"]]],
+    ["Modalities", [["generative.html", "Audio · Image · Video", "ViT, VLMs, diffusion, codecs, vLLM"], ["vjepa.html", "V-JEPA", "Latent prediction & world models"]]],
+    ["Training & efficiency", [["training.html", "Fine-tune · Distil · Quantize", "LoRA, DPO, KD, GPTQ"], ["scaling.html", "Scaling & distributed", "Scaling laws, parallelism, MFU"], ["advanced.html", "Advanced techniques", "MoE, long context, optimizers, spec. decoding"]]],
+    ["Frontier", [["reasoning.html", "Reasoning & test-time compute", "CoT, search, RL for reasoning"], ["rag-agents.html", "RAG & agents", "Embeddings, retrieval, tools, MCP"], ["ssm.html", "State-space models", "Mamba, linear attention, hybrids"], ["interpretability.html", "Interpretability", "Superposition, SAEs, circuits"], ["evaluation.html", "Evaluation & safety", "Benchmarks, judges, red-teaming"]]],
+    ["Reference", [["glossary.html", "Glossary", "Every term, defined"], ["references.html", "References & papers", "Primary sources"], ["notebooks.html", "Code notebooks", "PyTorch companions"]]],
   ];
+  T.NAV = NAV;
+  const ASSET_BASE = (() => { const sc = document.currentScript; return sc && sc.src ? sc.src.replace(/js\/common\.js.*$/, "") : "assets/"; })();
+  T.loadScript = src => new Promise((res, rej) => { const s = document.createElement("script"); s.src = ASSET_BASE + src; s.onload = res; s.onerror = rej; document.head.append(s); });
   function buildNav() {
     const here = location.pathname.split("/").pop() || "index.html";
     const nav = document.createElement("nav");
     nav.className = "topnav";
     nav.innerHTML =
-      `<a class="brand" href="index.html"><span class="logo">T</span>Transformers, Visually</a>` +
-      `<div class="links">${PAGES.map(([h, n]) => `<a href="${h}" class="${h === here ? "active" : ""}">${n}</a>`).join("")}</div>`;
+      `<a class="brand" href="index.html"><span class="logo">T</span><span class="brand-text">Transformers, Visually</span></a>` +
+      `<button class="nav-burger" aria-label="Menu">☰</button>` +
+      `<div class="links">${NAV.map(([g, items]) => {
+        const act = items.some(i => i[0] === here);
+        return `<div class="dd ${act ? "active" : ""}"><button class="dd-btn">${g} <span class="caret">▾</span></button><div class="dd-menu">${items.map(([h, n, d]) =>
+          `<a href="${h}" class="${h === here ? "current" : ""}"><b>${n}</b><small>${d}</small></a>`).join("")}</div></div>`;
+      }).join("")}</div>` +
+      `<button class="icon-btn" id="searchBtn" title="Search (/)" aria-label="Search">⌕</button>` +
+      `<button class="icon-btn" id="themeBtn" title="Toggle light/dark" aria-label="Toggle theme">◐</button>`;
     document.body.prepend(nav);
+    nav.querySelector(".nav-burger").onclick = () => nav.classList.toggle("open");
+    nav.querySelectorAll(".dd-btn").forEach(b => (b.onclick = e => { e.stopPropagation(); const dd = b.parentElement, was = dd.classList.contains("open"); nav.querySelectorAll(".dd").forEach(x => x.classList.remove("open")); if (!was) dd.classList.add("open"); }));
+    document.addEventListener("click", () => nav.querySelectorAll(".dd").forEach(x => x.classList.remove("open")));
+    nav.querySelector("#searchBtn").onclick = openSearch;
+    nav.querySelector("#themeBtn").onclick = () => { const t = document.documentElement.dataset.theme === "light" ? "dark" : "light"; document.documentElement.dataset.theme = t; try { localStorage.setItem("theme", t); } catch (e) {} };
+    document.addEventListener("keydown", e => { if (e.key === "/" && !/input|textarea|select/i.test(document.activeElement.tagName)) { e.preventDefault(); openSearch(); } if (e.key === "Escape") closeSearch(); });
     const bar = document.createElement("div");
     bar.className = "progress-bar";
     document.body.append(bar);
@@ -32,9 +47,111 @@
     }, { passive: true });
     const foot = document.createElement("footer");
     foot.className = "footer";
-    foot.innerHTML = "Transformers, Visually · an interactive field guide · built with plain HTML, Canvas &amp; SVG";
+    foot.innerHTML = `<div class="foot-cols">${NAV.map(([g, items]) => `<div><b>${g}</b>${items.map(([h, n]) => `<a href="${h}">${n}</a>`).join("")}</div>`).join("")}</div>
+      <p>Transformers, Visually · an interactive field guide · plain HTML, Canvas &amp; SVG · <a href="https://github.com/TransformersArch/TransformersArch.github.io">source on GitHub</a></p>`;
     document.body.append(foot);
   }
+  try { const th = localStorage.getItem("theme"); if (th) document.documentElement.dataset.theme = th; } catch (e) {}
+
+  /* ---------------- search ------------------------------------------------ */
+  let searchReady = null;
+  function ensureSearchData() {
+    if (!searchReady) searchReady = Promise.all([window.SEARCH_INDEX ? 0 : T.loadScript("js/search-index.js"), window.GLOSSARY ? 0 : T.loadScript("js/glossary-data.js")]).catch(() => {});
+    return searchReady;
+  }
+  function openSearch() {
+    let m = document.getElementById("searchModal");
+    if (!m) {
+      m = document.createElement("div"); m.id = "searchModal"; m.className = "search-modal";
+      m.innerHTML = `<div class="search-box"><input type="text" id="searchInput" placeholder="Search topics, terms, sections…  (Esc to close)" autocomplete="off"><div id="searchResults"></div></div>`;
+      m.onclick = e => { if (e.target === m) closeSearch(); };
+      document.body.append(m);
+      const inp = m.querySelector("#searchInput");
+      inp.addEventListener("input", () => runSearch(inp.value));
+      inp.addEventListener("keydown", e => { if (e.key === "Enter") { const a = m.querySelector("#searchResults a"); if (a) location.href = a.href; } });
+    }
+    m.classList.add("open"); const inp = m.querySelector("#searchInput"); inp.focus(); inp.select();
+    ensureSearchData().then(() => runSearch(inp.value));
+  }
+  function closeSearch() { const m = document.getElementById("searchModal"); if (m) m.classList.remove("open"); }
+  function runSearch(q) {
+    const out = document.getElementById("searchResults"); if (!out) return;
+    q = q.trim().toLowerCase();
+    const items = (window.SEARCH_INDEX || []).concat((window.GLOSSARY || []).map(g => ({ t: g.t, s: g.d, u: g.p, k: "glossary" })));
+    if (!q) { out.innerHTML = `<p class="muted small">Try "KV cache", "LoRA", "flow matching", "Mamba", "induction"…</p>`; return; }
+    const words = q.split(/\s+/);
+    const scored = items.map(it => {
+      const t = it.t.toLowerCase(), s = (it.s || "").toLowerCase(); let sc = 0;
+      words.forEach(w => { if (t.includes(w)) sc += t.startsWith(w) ? 6 : 4; if (s.includes(w)) sc += 1; });
+      if (t === q) sc += 10; return [sc, it];
+    }).filter(x => x[0] > 0).sort((a, b) => b[0] - a[0]).slice(0, 14);
+    out.innerHTML = scored.length ? scored.map(([, it]) => `<a href="${it.u}"><span class="tag ${it.k === "glossary" ? "v" : "k"}">${it.k}</span> <b>${T.esc(it.t)}</b><small>${T.esc((it.s || "").slice(0, 140))}</small></a>`).join("") : `<p class="muted small">No matches.</p>`;
+  }
+
+  /* ---------------- glossary tooltips (auto-link first mention per page) ---- */
+  function glossaryLinks() {
+    const main = document.querySelector("main.content"); if (!main || !window.GLOSSARY) return;
+    const here = location.pathname.split("/").pop() || "index.html";
+    const entries = [];
+    window.GLOSSARY.filter(g => g.auto && !g.p.startsWith(here + "#") && g.p !== here).forEach(g => [g.t, ...(g.a || [])].forEach(name => entries.push([name, g])));
+    entries.sort((a, b) => b[0].length - a[0].length);
+    const done = new Set();
+    const walker = document.createTreeWalker(main, NodeFilter.SHOW_TEXT, { acceptNode: n => {
+      const p = n.parentElement; if (!p || p.closest("code,pre,a,h1,h2,h3,h4,h5,.katex,script,style,button,label,.demo,.mat-wrap,.gl-term,.tag,summary,th")) return NodeFilter.FILTER_REJECT;
+      return n.nodeValue.trim().length > 3 ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_REJECT; } });
+    const nodes = []; while (walker.nextNode()) nodes.push(walker.currentNode);
+    nodes.forEach(node => {
+      for (const [name, g] of entries) {
+        if (done.has(g.t)) continue;
+        const re = new RegExp(`(^|[^\\w-])(${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")})(?![\\w-])`);
+        const m = re.exec(node.nodeValue); if (!m) continue;
+        done.add(g.t);
+        const start = m.index + m[1].length, before = node.nodeValue.slice(0, start), word = m[2], after = node.nodeValue.slice(start + word.length);
+        const span = document.createElement("a"); span.className = "gl-term"; span.href = g.p; span.textContent = word; span.dataset.def = g.d; span.dataset.term = g.t;
+        const frag = document.createDocumentFragment(); frag.append(before, span, after);
+        node.parentNode.replaceChild(frag, node);
+        break;   // one link per text node keeps things simple
+      }
+    });
+    let tip = null;
+    main.addEventListener("mouseover", e => {
+      const a = e.target.closest(".gl-term"); if (!a) return;
+      if (!tip) { tip = document.createElement("div"); tip.className = "gl-tip"; document.body.append(tip); }
+      tip.innerHTML = `<b>${T.esc(a.dataset.term)}</b><br>${T.esc(a.dataset.def)}<br><span class="muted small">click for the deep dive →</span>`;
+      const r = a.getBoundingClientRect(); tip.style.left = Math.min(window.innerWidth - 340, r.left) + "px"; tip.style.top = r.bottom + 8 + "px"; tip.classList.add("on");
+    });
+    main.addEventListener("mouseout", e => { if (tip && e.target.closest(".gl-term")) tip.classList.remove("on"); });
+  }
+
+  /* ---------------- quizzes + progress ------------------------------------- */
+  const PAGE = (location.pathname.split("/").pop() || "index.html").replace(".html", "");
+  T.store = { get(k, d) { try { const v = localStorage.getItem("tv:" + k); return v ? JSON.parse(v) : d; } catch (e) { return d; } }, set(k, v) { try { localStorage.setItem("tv:" + k, JSON.stringify(v)); } catch (e) {} } };
+  function quizzes() {
+    document.querySelectorAll(".quiz").forEach((qz, qi) => {
+      const data = JSON.parse(qz.querySelector("script").textContent);
+      const key = `quiz:${PAGE}:${qz.id || qi}`, saved = T.store.get(key, {});
+      qz.innerHTML = `<div class="quiz-head"><span class="demo-title" style="position:static">Check your understanding</span><span class="quiz-score"></span></div>` + data.map((q, i) => `
+        <div class="quiz-q" data-i="${i}"><p><b>${i + 1}.</b> ${q.q}</p><div class="quiz-opts">${q.o.map((o, j) => `<button class="btn quiz-opt" data-j="${j}">${o}</button>`).join("")}</div><div class="quiz-exp"></div></div>`).join("");
+      const score = () => { const s = T.store.get(key, {}); const right = Object.values(s).filter(Boolean).length; qz.querySelector(".quiz-score").textContent = `${right} / ${data.length} correct`; const prog = T.store.get("progress", {}); prog[PAGE] = Object.assign(prog[PAGE] || {}, { quiz: right, total: data.length }); T.store.set("progress", prog); };
+      qz.querySelectorAll(".quiz-q").forEach(el => {
+        const i = +el.dataset.i, q = data[i];
+        const show = (j, persist) => {
+          el.querySelectorAll(".quiz-opt").forEach((b, k) => { b.disabled = true; b.classList.toggle("right", k === q.a); b.classList.toggle("wrong", k === j && j !== q.a); });
+          el.querySelector(".quiz-exp").innerHTML = `${j === q.a ? "✓ <b class='o'>Correct.</b>" : "✗ <b class='r'>Not quite.</b>"} ${q.e}`;
+          T.renderMath(el);
+          if (persist) { const s = T.store.get(key, {}); s[i] = j === q.a; T.store.set(key, s); score(); }
+        };
+        el.querySelectorAll(".quiz-opt").forEach(b => (b.onclick = () => show(+b.dataset.j, true)));
+        if (saved[i] !== undefined) show(saved[i] ? q.a : (q.a + 1) % q.o.length, false);
+      });
+      const reset = document.createElement("button"); reset.className = "btn small"; reset.textContent = "↺ reset quiz";
+      reset.onclick = () => { T.store.set(key, {}); quizzes.rebuild(qz, data); };
+      qz.append(reset); score();
+    });
+  }
+  quizzes.rebuild = (qz, data) => { qz.innerHTML = `<script type="application/json">${JSON.stringify(data)}<\/script>`; quizzes(); };
+  function markVisited() { const prog = T.store.get("progress", {}); prog[PAGE] = Object.assign(prog[PAGE] || {}, { visited: Date.now() }); T.store.set("progress", prog); }
+  T.reducedMotion = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
   /* ---------------- table of contents + scroll-spy ---------------------- */
   function buildTOC() {
@@ -298,7 +415,12 @@
   /** run an animation loop only while element is on screen */
   T.animate = function (el, frame) {
     let on = false, raf = 0, last = performance.now();
-    const loop = now => { const dt = Math.min(.05, (now - last) / 1000); last = now; frame(dt, now / 1000); if (on) raf = requestAnimationFrame(loop); };
+    let acc = 0;
+    const loop = now => {
+      const dt = Math.min(.05, (now - last) / 1000); last = now;
+      if (T.reducedMotion) { acc += dt; if (acc > .5) { frame(.5, now / 1000); acc = 0; } } else frame(dt, now / 1000);
+      if (on) raf = requestAnimationFrame(loop);
+    };
     new IntersectionObserver(es => es.forEach(e => {
       if (e.isIntersecting && !on) { on = true; last = performance.now(); raf = requestAnimationFrame(loop); }
       else if (!e.isIntersecting && on) { on = false; cancelAnimationFrame(raf); }
@@ -349,6 +471,9 @@
     buildNav();
     buildTOC();
     reveal();
+    markVisited();
+    quizzes();
+    (window.GLOSSARY ? Promise.resolve() : T.loadScript("js/glossary-data.js")).then(glossaryLinks).catch(() => {});
     if (window.renderMathInElement) T.renderMath();
     else window.addEventListener("load", () => T.renderMath());
   });

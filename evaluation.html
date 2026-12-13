@@ -1,0 +1,216 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Evaluation &amp; safety — Transformers, Visually</title>
+<link rel="icon" type="image/svg+xml" href="assets/favicon.svg">
+<link rel="canonical" href="https://transformersarch.github.io/evaluation.html">
+<meta name="theme-color" content="#070b14">
+<meta property="og:type" content="website"><meta property="og:url" content="https://transformersarch.github.io/evaluation.html"><meta property="og:title" content="Evaluation &amp; safety — Transformers, Visually">
+<meta property="og:description" content="Benchmarks, error bars, contamination, LLM-as-judge biases, Elo vs Bradley–Terry, hallucination and calibration, refusal trade-offs, jailbreaks and frontier safety evaluations."><meta property="og:image" content="https://transformersarch.github.io/assets/og.png"><meta name="twitter:card" content="summary_large_image">
+<meta name="description" content="Benchmarks, error bars, contamination, LLM-as-judge biases, Elo vs Bradley–Terry, hallucination and calibration, refusal trade-offs, jailbreaks and frontier safety evaluations.">
+<link rel="stylesheet" href="assets/vendor/katex/katex.min.css">
+<script defer src="assets/vendor/katex/katex.min.js"></script>
+<script defer src="assets/vendor/katex/auto-render.min.js"></script>
+<link rel="stylesheet" href="assets/css/style.css">
+<script defer src="assets/js/glossary-data.js"></script>
+<script defer src="assets/js/common.js"></script>
+<script defer src="assets/js/evaluation.js"></script>
+
+</head>
+<body>
+<header class="hero">
+  <div class="eyebrow">Frontier · how do we know it works, and that it's safe?</div>
+  <h1><span class="grad-text">Evaluation</span> &amp; safety</h1>
+  <p class="lead">Every claim on this site, from "LoRA matches full fine-tuning" to "the model reasons better", rests on evaluation, and LLM evaluation is surprisingly hard. Benchmarks saturate and leak into training data, small test sets produce noisy rankings, and LLM judges have biases. Safety adds an adversarial layer: hallucination, jailbreaks, misuse and models that game their objectives. This page shows how to measure carefully, and what can go wrong.</p>
+</header>
+
+<div class="layout">
+<aside class="toc"></aside>
+<main class="content">
+
+<section>
+  <span class="section-num">01</span>
+  <h2 id="benchmarks">The benchmark landscape</h2>
+  <table class="data">
+    <tr><th>Area</th><th>Examples</th><th>What they measure / caveats</th></tr>
+    <tr><td>Knowledge</td><td>MMLU, MMLU-Pro, GPQA Diamond</td><td>multiple-choice expertise; MMLU is saturated (~90%+) and has label errors; GPQA is "Google-proof" graduate science</td></tr>
+    <tr><td>Maths</td><td>GSM8K, MATH, AIME, FrontierMath</td><td>GSM8K saturated; AIME has small n (30/year) so variance is high; FrontierMath uses unpublished research-level problems</td></tr>
+    <tr><td>Code</td><td>HumanEval, LiveCodeBench, SWE-bench Verified</td><td>unit-test graded; SWE-bench uses real GitHub issues (agentic); LiveCodeBench uses post-cutoff problems to dodge contamination</td></tr>
+    <tr><td>Agents / tools</td><td>τ-bench, Terminal-Bench, OSWorld, GAIA</td><td>multi-step tasks in simulated environments; pass^k measures consistency</td></tr>
+    <tr><td>Long context</td><td>RULER, LongBench, NoLiMa</td><td>beyond needle-in-a-haystack: multi-hop and aggregation over long inputs</td></tr>
+    <tr><td>Hard frontier</td><td>Humanity's Last Exam, ARC-AGI</td><td>designed to resist saturation; ARC tests few-shot abstraction on grid puzzles</td></tr>
+    <tr><td>Preference</td><td>LMArena (Chatbot Arena), AlpacaEval, MT-Bench</td><td>human or LLM pairwise preferences; sensitive to style and length</td></tr>
+  </table>
+  <div class="callout idea"><b>Goodhart's law:</b> "When a measure becomes a target, it ceases to be a good measure." Benchmarks have a half-life of a year or two before they saturate or are optimized against.</div>
+</section>
+
+<section>
+  <span class="section-num">02</span>
+  <h2 id="statistics">Statistics: error bars are not optional</h2>
+  <p>A benchmark score is an estimate from a finite sample of questions. With n questions and accuracy p, the standard error is \(\sqrt{p(1-p)/n}\). On a 500-question test at 70%, the 95% interval is ±4 points, so many leaderboard "wins" are noise. Comparing two models on the <b>same</b> questions (a paired test) is much more sensitive, because per-question difficulty is shared (Miller, 2024, "Adding Error Bars to Evals").</p>
+  <div class="formula">$$\text{SE}(\hat p_A - \hat p_B) = \sqrt{\frac{\sigma_A^2 + \sigma_B^2 - 2\rho\,\sigma_A\sigma_B}{n}},\qquad \sigma^2 = p(1-p)$$</div>
+  <div class="demo">
+    <span class="demo-title">Is model A really better?</span>
+    <div class="controls">
+      <label>questions n <input type="range" id="ebN" min="30" max="5000" step="10" value="500"><output for="ebN"></output></label>
+      <label>A accuracy % <input type="range" id="ebA" min="1" max="99" value="72"><output for="ebA"></output></label>
+      <label>B accuracy % <input type="range" id="ebB" min="1" max="99" value="69"><output for="ebB"></output></label>
+      <label>per-question correlation ρ <input type="range" id="ebR" min="0" max="0.95" step="0.05" value="0.5"><output for="ebR"></output></label>
+    </div>
+    <div id="ebOut"></div>
+  </div>
+  <ul>
+    <li>Sampling temperature adds variance: average several runs, or report pass@1 over k samples.</li>
+    <li>Prompt format, few-shot examples, answer extraction (regex vs. LLM) and chat templates can move scores by 5–10 points. Fix and publish them.</li>
+    <li>Clustered questions (many from the same passage) shrink the effective n; use clustered standard errors.</li>
+  </ul>
+</section>
+
+<section>
+  <span class="section-num">03</span>
+  <h2 id="contamination">Contamination</h2>
+  <p>Web-scale pre-training data inevitably contains benchmark questions, solutions and discussions of them. A contaminated model "knows" answers instead of solving them. Detection methods include n-gram overlap between training data and test items (GPT-3 used 13-grams), perplexity or memorization probes (can the model complete the question verbatim?), canary strings, and time-split evaluation on problems published after the training cut-off.</p>
+  <div class="demo">
+    <span class="demo-title">n-gram overlap detector</span>
+    <div class="controls"><label>n <input type="range" id="ctN" min="3" max="13" value="8"><output for="ctN"></output></label></div>
+    <div class="two-col">
+      <label class="small">training corpus snippet<textarea id="ctTrain" rows="6" style="width:100%;background:#070b14;color:#e6ecf7;border:1px solid #22304d;border-radius:8px;padding:.5rem">Forum post: anyone know the answer to this one? Natalia sold clips to 48 of her friends in April, and then she sold half as many clips in May. How many clips did Natalia sell altogether in April and May? I think the answer is 72 because 48 plus 24 is 72.</textarea></label>
+      <label class="small">test item<textarea id="ctTest" rows="6" style="width:100%;background:#070b14;color:#e6ecf7;border:1px solid #22304d;border-radius:8px;padding:.5rem">Natalia sold clips to 48 of her friends in April, and then she sold half as many clips in May. How many clips did Natalia sell altogether in April and May?</textarea></label>
+    </div>
+    <p id="ctOut" style="line-height:1.8"></p>
+    <p class="caption" id="ctStats"></p>
+  </div>
+  <p class="small muted">Paraphrased or translated leaks evade n-gram checks. Rephrased-sample studies (Yang et al., 2023) showed that a 13B model trained on rephrased test sets could match GPT-4 on benchmarks while n-gram decontamination reported it as clean.</p>
+</section>
+
+<section>
+  <span class="section-num">04</span>
+  <h2 id="llm-judge">LLM-as-a-judge and arenas</h2>
+  <p>Open-ended answers have no single correct string, so we use preferences. <b>Human pairwise votes</b> (LMArena) are the gold standard but slow and noisy. <b>LLM judges</b> are cheap and correlate well with humans (Zheng et al., 2023, MT-Bench), but they have systematic biases:</p>
+  <div class="notes-grid">
+    <div class="note-card"><h4><span class="icon q">⇆</span>Position bias</h4><p>Preferring the first (or second) answer shown. Fix: evaluate both orders and average, or count inconsistent verdicts as ties.</p></div>
+    <div class="note-card"><h4><span class="icon k">≡</span>Verbosity bias</h4><p>Longer answers win. Fix: length-controlled win rates (AlpacaEval 2 LC) or style control (LMArena).</p></div>
+    <div class="note-card"><h4><span class="icon v">◎</span>Self-preference</h4><p>Judges favour outputs from their own model family. Fix: use a judge from a different family, or a panel of judges.</p></div>
+    <div class="note-card"><h4><span class="icon o">✓</span>Reference-guided</h4><p>For maths and code, give the judge the reference answer, or better, use an executable checker instead of a judge.</p></div>
+  </div>
+  <div class="demo">
+    <span class="demo-title">Position bias and the swap fix</span>
+    <div class="controls">
+      <label>true P(A is better) <input type="range" id="jbTrue" min="0" max="1" step="0.01" value="0.5"><output for="jbTrue"></output></label>
+      <label>judge accuracy <input type="range" id="jbQ" min="0.5" max="1" step="0.01" value="0.85"><output for="jbQ"></output></label>
+      <label>position bias <input type="range" id="jbBias" min="0" max="0.5" step="0.01" value="0.15"><output for="jbBias"></output></label>
+    </div>
+    <div id="jbOut"></div>
+  </div>
+  <h3 id="elo">From battles to rankings: Elo vs. Bradley–Terry</h3>
+  <p>Arenas convert millions of pairwise votes into a leaderboard. Under the <b>Bradley–Terry</b> model, \(P(i \succ j) = \frac{1}{1+10^{(R_j-R_i)/400}}\). Online <b>Elo</b> updates after each game (\(R_i \mathrel{+}= K(s - \hat p)\)) depend on game order and stay noisy. Fitting BT by maximum likelihood on all battles at once is order-free and gives proper confidence intervals, which is why LMArena switched to it.</p>
+  <div class="demo">
+    <span class="demo-title">Arena simulator</span>
+    <div class="controls"><button class="btn primary" id="arenaRun">▶ Run battles</button><button class="btn" id="arenaReset">↺</button><label>Elo K <input type="range" id="arenaK" min="2" max="64" value="16"><output for="arenaK"></output></label></div>
+    <canvas id="arenaCanvas"></canvas>
+    <p class="caption" id="arenaStats"></p>
+  </div>
+</section>
+
+<section>
+  <span class="section-num">05</span>
+  <h2 id="hallucination">Hallucination &amp; calibration</h2>
+  <p>A <b>hallucination</b> is fluent, confident content that is false or unsupported. It follows from the training objective: next-token prediction rewards plausible continuations, and in most text a confident answer is more likely than "I don't know". Kalai et al. (2025) argue that binary-graded benchmarks reinforce this, because guessing beats abstaining when abstention scores zero, much like a multiple-choice exam with no penalty for wrong answers.</p>
+  <div class="two-col">
+    <div class="card"><h4>Types</h4><ul>
+      <li><b>Intrinsic</b>: contradicts the provided source (summaries, RAG).</li>
+      <li><b>Extrinsic</b>: unverifiable or false world claims: fake citations, invented APIs, wrong dates.</li>
+      <li><b>Reasoning errors</b>: valid-looking steps that don't follow.</li>
+    </ul></div>
+    <div class="card"><h4>Mitigations</h4><ul>
+      <li>Grounding with <a href="rag-agents.html#rag">retrieval</a> and citation checking.</li>
+      <li>Training to abstain; rewarding "I don't know" when appropriate.</li>
+      <li>Self-consistency checks (SelfCheckGPT: facts that vary across samples are suspect) and semantic-entropy detectors (Farquhar et al., 2024).</li>
+      <li>Tool use for facts, arithmetic and code execution.</li>
+    </ul></div>
+  </div>
+  <p><b>Calibration</b> asks whether a model's stated confidence matches its accuracy. Base models are often well calibrated on multiple-choice questions; RLHF tends to make them <b>over-confident</b> (GPT-4 technical report, 2023). Expected calibration error compares confidence with accuracy per bin:</p>
+  <div class="formula">$$\text{ECE} = \sum_{b} \frac{|B_b|}{N}\,\big|\operatorname{acc}(B_b) - \operatorname{conf}(B_b)\big|$$</div>
+  <div class="demo">
+    <span class="demo-title">Reliability diagram</span>
+    <div class="controls">
+      <label>over-confidence (logit sharpening) <input type="range" id="calOver" min="0.5" max="3" step="0.05" value="1.8"><output for="calOver"></output></label>
+      <label>temperature-scaling T <input type="range" id="calT" min="0.5" max="3" step="0.05" value="1"><output for="calT"></output></label>
+    </div>
+    <canvas id="calCanvas"></canvas>
+  </div>
+</section>
+
+<section>
+  <span class="section-num">06</span>
+  <h2 id="safety">Safety: training, attacks and defences</h2>
+  <h3 id="alignment-methods">How safety behaviour is trained</h3>
+  <ul>
+    <li><b>RLHF / DPO</b> on helpfulness and harmlessness preferences (see <a href="training.html#alignment">alignment</a>).</li>
+    <li><b>Constitutional AI</b> (Bai et al., 2022): the model critiques and revises its own outputs against written principles, and AI feedback replaces much of the human labelling (RLAIF).</li>
+    <li><b>Deliberative alignment</b> (OpenAI, 2024): reasoning models are trained to recall and reason over the safety specification in their chain of thought before answering.</li>
+    <li><b>Classifiers</b> on inputs and outputs (e.g. Llama Guard; Anthropic's constitutional classifiers, 2025, which resisted thousands of hours of red-teaming for universal jailbreaks).</li>
+  </ul>
+  <h3 id="refusal-tradeoff">The refusal trade-off</h3>
+  <p>Any refusal policy is a threshold on a noisy "harm" signal. Move it and you trade <b>over-refusal</b> (annoying, unhelpful; measured by XSTest, OR-Bench) against <b>under-refusal</b> (harmful compliance; HarmBench, StrongREJECT). Better models separate the distributions. Thresholds only move along the trade-off.</p>
+  <div class="demo">
+    <span class="demo-title">Refusal threshold</span>
+    <div class="controls">
+      <label>threshold <input type="range" id="refTh" min="0" max="1" step="0.01" value="0.5"><output for="refTh"></output></label>
+      <label>model separation <input type="range" id="refSep" min="0.5" max="3.5" step="0.1" value="2"><output for="refSep"></output></label>
+      <label>harmful share of traffic <input type="range" id="refPrev" min="0.01" max="0.5" step="0.01" value="0.05"><output for="refPrev"></output></label>
+    </div>
+    <canvas id="refCanvas"></canvas>
+    <p class="caption" id="refStats"></p>
+  </div>
+  <h3 id="attacks">Attack surface</h3>
+  <table class="data">
+    <tr><th>Attack</th><th>Mechanism</th><th>Defence direction</th></tr>
+    <tr><td>Jailbreak prompts</td><td>role-play, hypotheticals, obfuscation (base64, low-resource languages), many-shot jailbreaking with hundreds of faux dialogues</td><td>adversarial training, input/output classifiers, long-context safety training</td></tr>
+    <tr><td>Optimized suffixes</td><td>gradient-searched gibberish (GCG; Zou et al., 2023) that transfers across models</td><td>perplexity filters, adversarial training, circuit breakers</td></tr>
+    <tr><td>Prompt injection</td><td>instructions hidden in web pages, documents or tool outputs hijack agents</td><td>privilege separation, treating tool output as data, confirmation for actions</td></tr>
+    <tr><td>Fine-tuning attacks</td><td>a few hundred examples can remove safety training from open weights</td><td>tamper-resistant training (open research), access controls for closed models</td></tr>
+    <tr><td>Data poisoning</td><td>planted triggers/backdoors in pre-training or fine-tuning data; a near-constant number of poisoned documents can suffice regardless of model size (Anthropic/UK AISI, 2025)</td><td>data provenance, filtering, anomaly detection</td></tr>
+  </table>
+  <h3 id="frontier-risks">Frontier risk evaluations</h3>
+  <p>Labs and government AI institutes evaluate <b>dangerous capabilities</b> before release: biological and chemical uplift, cyber-offence, autonomous replication, and AI R&amp;D acceleration. Results feed policies with capability thresholds (Anthropic's Responsible Scaling Policy and ASL levels, OpenAI's Preparedness Framework, Google DeepMind's Frontier Safety Framework). Alignment evaluations probe for <b>sycophancy</b>, <b>reward hacking</b>, <b>sandbagging</b>, and <b>alignment faking</b> (Greenblatt et al., 2024 found a model strategically complying in training contexts to avoid modification).</p>
+</section>
+
+<section class="field-notes">
+  <span class="section-num">07</span>
+  <h2 id="eval-field-notes">Field notes</h2>
+  <div class="notes-grid">
+    <div class="note-card limit"><h4><span class="icon r">⚠</span>Pitfalls</h4><ul>
+      <li>Reporting single-run numbers without error bars or the exact prompt and template.</li>
+      <li>Treating arena rank as a general capability ranking. It mixes capability, style and user population.</li>
+      <li>Evaluating only on public benchmarks that the training data may have seen.</li>
+    </ul></div>
+    <div class="note-card tip"><h4><span class="icon o">✦</span>Build your own evals</h4><ul>
+      <li>Collect 100–300 real examples from your use case, with graded rubrics; this is worth more than any leaderboard.</li>
+      <li>Prefer programmatic checks (tests, exact match, JSON schema) and use LLM judges for the rest, validating judges against human labels.</li>
+      <li>Version and freeze your eval set; keep a held-out slice nobody tunes on.</li>
+    </ul></div>
+    <div class="note-card myth"><h4><span class="icon v">✎</span>Anecdotes</h4><ul>
+      <li>Air Canada's support chatbot invented a bereavement-fare refund policy; a tribunal ruled in 2024 that the airline had to honour it.</li>
+      <li>Lawyers in <i>Mata v. Avianca</i> (2023) were sanctioned after filing a brief citing six court cases fabricated by ChatGPT.</li>
+    </ul></div>
+  </div>
+  <div class="quiz" id="q-eval"><script type="application/json">[
+    {"q":"On a 400-question benchmark, a model scores 60%. The 95% CI half-width is about…","o":["±0.5 points","±2.4 points","±4.8 points","±10 points"],"a":2,"e":"1.96 × √(0.6·0.4/400) ≈ 1.96 × 0.0245 ≈ 0.048."},
+    {"q":"Why is a paired comparison more sensitive than comparing two independent CIs?","o":["it uses more questions","per-question difficulty is shared, so the positive covariance cancels out of the variance of the difference","it uses a t-test","it ignores ties"],"a":1,"e":"Var(A−B) = Var A + Var B − 2Cov(A,B). The covariance from shared hard and easy items reduces it."},
+    {"q":"The simplest fix for an LLM judge's position bias is…","o":["use a bigger judge","evaluate both orders and average or tie-break","lower the temperature","ask for a longer rationale"],"a":1,"e":"Swapping cancels a constant position preference (accuracy shrinkage remains)."},
+    {"q":"Temperature scaling for calibration changes…","o":["accuracy","the argmax prediction","only the confidence values, not the predictions","the training data"],"a":2,"e":"Dividing all logits by T preserves their order, so predictions are unchanged and only confidences move."},
+    {"q":"Raising a refusal threshold (refusing less) will typically…","o":["reduce both error types","reduce over-refusal but increase harmful compliance","have no effect","increase over-refusal"],"a":1,"e":"A threshold only trades one error for the other. Better separation, meaning a better model or classifier, improves both."}
+  ]</script></div>
+  <div class="nextprev">
+    <a href="interpretability.html"><small>Previous</small>← Interpretability</a>
+    <a class="next" href="glossary.html"><small>Next</small>Glossary →</a>
+  </div>
+</section>
+
+</main>
+</div>
+</body>
+</html>

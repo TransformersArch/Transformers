@@ -165,3 +165,18 @@
     T.animate(cv, (dt, now) => { if (!ctx) return; ctx.clearRect(0, 0, ctx.W, ctx.H); minis[kind].call(self, ctx, now); });
   });
 })();
+
+/* progress tracker */
+document.addEventListener("DOMContentLoaded", () => {
+  const grid = document.getElementById("progressGrid"); if (!grid) return;
+  const render = () => {
+    const prog = T.store.get("progress", {});
+    const pages = T.NAV.flatMap(([, items]) => items).filter(([h]) => !["glossary.html", "references.html", "notebooks.html"].includes(h));
+    grid.innerHTML = pages.map(([h, n]) => {
+      const k = h.replace(".html", ""), p = prog[k] || {}, pct = p.total ? Math.round(100 * p.quiz / p.total) : 0;
+      return `<a class="progress-item ${p.visited ? "seen" : ""}" href="${h}"><b>${n}</b><br><small>${p.visited ? "visited ✓" : "not visited yet"}${p.total ? ` · quiz ${p.quiz}/${p.total}` : ""}</small><div class="pbar"><i style="width:${p.visited ? Math.max(15, pct) : 0}%"></i></div></a>`;
+    }).join("");
+  };
+  render();
+  document.getElementById("progReset").onclick = () => { Object.keys(localStorage).filter(k => k.startsWith("tv:")).forEach(k => localStorage.removeItem(k)); render(); };
+});

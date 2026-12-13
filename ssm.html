@@ -1,0 +1,170 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>State-space models &amp; linear attention — Transformers, Visually</title>
+<link rel="icon" type="image/svg+xml" href="assets/favicon.svg">
+<link rel="canonical" href="https://transformersarch.github.io/ssm.html">
+<meta name="theme-color" content="#070b14">
+<meta property="og:type" content="website"><meta property="og:url" content="https://transformersarch.github.io/ssm.html"><meta property="og:title" content="State-space models &amp; linear attention — Transformers, Visually">
+<meta property="og:description" content="Linear attention, S4, Mamba&#x27;s selective scan, Mamba-2 state-space duality, DeltaNet, RWKV and hybrid architectures, with interactive demos."><meta property="og:image" content="https://transformersarch.github.io/assets/og.png"><meta name="twitter:card" content="summary_large_image">
+<meta name="description" content="Linear attention, S4, Mamba&#x27;s selective scan, Mamba-2 state-space duality, DeltaNet, RWKV and hybrid architectures, with interactive demos.">
+<link rel="stylesheet" href="assets/vendor/katex/katex.min.css">
+<script defer src="assets/vendor/katex/katex.min.js"></script>
+<script defer src="assets/vendor/katex/auto-render.min.js"></script>
+<link rel="stylesheet" href="assets/css/style.css">
+<script defer src="assets/js/glossary-data.js"></script>
+<script defer src="assets/js/common.js"></script>
+<script defer src="assets/js/ssm.js"></script>
+
+</head>
+<body>
+<header class="hero">
+  <div class="eyebrow">Frontier · beyond quadratic attention</div>
+  <h1><span class="grad-text">State-space models</span>, linear attention<br>&amp; the hybrid future</h1>
+  <p class="lead">Attention's power comes from letting every token look at every other token, and that is also its cost: O(n²) compute in training and a KV cache that grows with every generated token. A family of architectures (linear attention, RWKV, RetNet, Mamba, DeltaNet) compresses the past into a <b>fixed-size state</b> instead, giving linear-time training and constant-memory generation. Pure versions trade away some recall. Today's frontier answer is <b>hybrids</b>: mostly recurrent layers plus a few attention layers.</p>
+</header>
+
+<div class="layout">
+<aside class="toc"></aside>
+<main class="content">
+
+<section>
+  <span class="section-num">01</span>
+  <h2 id="why-ssm">The problem: memory that grows forever</h2>
+  <p>During decoding, a Transformer must store K and V for every past token in every layer and read all of them to produce each new token. A recurrent model keeps a fixed-size summary \(h_t\) and updates it in place.</p>
+  <div class="demo">
+    <span class="demo-title">KV cache vs. recurrent state</span>
+    <div class="controls">
+      <label>layers <input type="range" id="costL" min="12" max="96" step="4" value="32"><output for="costL"></output></label>
+      <label>KV heads (attention) <input type="range" id="costKV" min="1" max="32" value="8"><output for="costKV"></output></label>
+      <label>SSM state size N <input type="range" id="costN" min="4" max="256" step="4" value="16"><output for="costN"></output></label>
+    </div>
+    <canvas id="costCanvas"></canvas>
+    <p class="caption" id="costStats"></p>
+  </div>
+</section>
+
+<section>
+  <span class="section-num">02</span>
+  <h2 id="linear-attention">Linear attention: the associativity trick</h2>
+  <p>Softmax attention computes \(\text{softmax}(QK^\top)V\). The softmax couples every query with every key, so you must materialize the n×n matrix. Katharopoulos et al. (2020) replaced \(\exp(q\cdot k)\) with a kernel \(\phi(q)\cdot\phi(k)\). Matrix products are associative, so you can multiply in the cheap order:</p>
+  <div class="formula">$$\big(\phi(Q)\phi(K)^\top\big)V \;=\; \phi(Q)\big(\phi(K)^\top V\big) \qquad\Rightarrow\qquad o_t = \frac{\phi(q_t)^\top S_t}{\phi(q_t)^\top z_t},\quad S_t = S_{t-1} + \phi(k_t)v_t^\top,\; z_t = z_{t-1}+\phi(k_t)$$</div>
+  <p>With a causal mask, the right-hand form becomes an <b>RNN</b>: the state \(S_t\) is a d×d matrix, a running sum of outer products \(k v^\top\). That is "fast weights": the state is a small associative memory written by keys and read by queries.</p>
+  <div class="demo">
+    <span class="demo-title">Same result, different cost</span>
+    <div class="controls"><button class="btn" id="laSeed">🎲 new Q, K, V</button><span class="small muted">φ(x) = elu(x)+1 (non-negative feature map); normalization omitted for clarity</span></div>
+    <div id="laBox"></div>
+  </div>
+  <h3 id="forgetting">The missing ingredient: forgetting</h3>
+  <p>Plain linear attention only <i>adds</i> to its state, so it slowly fills with junk. Every successful descendant adds a way to <b>decay</b> or <b>overwrite</b>:</p>
+  <table class="data">
+    <tr><th>Model</th><th>State update</th><th>Idea</th></tr>
+    <tr><td>Linear attention (2020)</td><td>\(S_t = S_{t-1} + k_t v_t^\top\)</td><td>no forgetting</td></tr>
+    <tr><td>RetNet (2023)</td><td>\(S_t = \gamma S_{t-1} + k_t v_t^\top\)</td><td>fixed exponential decay per head</td></tr>
+    <tr><td>GLA, Mamba-2 (2023–24)</td><td>\(S_t = \alpha_t S_{t-1} + k_t v_t^\top\)</td><td><b>data-dependent</b> gate \(\alpha_t\in(0,1)\)</td></tr>
+    <tr><td>DeltaNet (2021/2024)</td><td>\(S_t = S_{t-1}(I - \beta_t k_t k_t^\top) + \beta_t k_t v_t^\top\)</td><td><b>delta rule</b>: replace the old value stored at key \(k_t\)</td></tr>
+    <tr><td>Gated DeltaNet (2024)</td><td>\(S_t = \alpha_t S_{t-1}(I - \beta_t k_t k_t^\top) + \beta_t k_t v_t^\top\)</td><td>gate + delta; used in hybrid LLMs (e.g. Qwen3-Next, 2025)</td></tr>
+    <tr><td>RWKV-4…7</td><td>WKV recurrence with learned/dynamic decay</td><td>"RNN with Transformer-level training", community-built since 2021</td></tr>
+  </table>
+</section>
+
+<section>
+  <span class="section-num">03</span>
+  <h2 id="ssm-basics">State-space models from first principles</h2>
+  <p>SSMs come from control theory: a continuous system maps an input signal \(x(t)\) to an output \(y(t)\) through a hidden state \(h(t)\in\mathbb{R}^N\):</p>
+  <div class="formula">$$h'(t) = A\,h(t) + B\,x(t), \qquad y(t) = C\,h(t)$$</div>
+  <p>To process tokens, <b>discretize</b> with step size Δ. With zero-order hold:</p>
+  <div class="formula">$$\bar A = e^{\Delta A},\qquad \bar B = (\Delta A)^{-1}(e^{\Delta A}-I)\,\Delta B,\qquad h_t = \bar A h_{t-1} + \bar B x_t,\qquad y_t = C h_t$$</div>
+  <p>If A, B, C and Δ are fixed (<b>linear time-invariant</b>, LTI), unrolling gives a convolution: \(y = x * \bar K\) with kernel \(\bar K = (C\bar B, C\bar A\bar B, C\bar A^2\bar B, \dots)\). So the model can be trained in parallel as a long convolution (via FFT) and run as an RNN at inference. This was the insight of <b>S4</b> (Gu, Goel &amp; Ré, 2021), which used a structured (HiPPO-initialized) A to remember long histories and was the first model to solve the Long Range Arena's Path-X.</p>
+</section>
+
+<section>
+  <span class="section-num">04</span>
+  <h2 id="mamba">Mamba: making the SSM selective</h2>
+  <p>An LTI system treats every token the same way: it cannot decide to <i>ignore</i> filler or <i>latch onto</i> a key fact. Mamba (Gu &amp; Dao, 2023) makes <b>Δ, B and C functions of the input</b>:</p>
+  <div class="formula">$$\Delta_t = \operatorname{softplus}(W_\Delta x_t),\quad B_t = W_B x_t,\quad C_t = W_C x_t,\qquad h_t = e^{\Delta_t A} h_{t-1} + \Delta_t B_t x_t$$</div>
+  <p>A large Δ means "reset and write this input". A small Δ means "keep the state; ignore this token". It acts much like an LSTM gate, derived from discretization. Toggle between LTI and selective below. The orange bars are three important tokens buried in noise.</p>
+  <div class="demo">
+    <span class="demo-title">Selectivity</span>
+    <div class="controls">
+      <span class="btn-group pill-tabs" id="selMode"><button class="btn" data-v="lti">LTI (fixed Δ)</button><button class="btn active" data-v="sel">selective (input-dependent Δ)</button></span>
+      <label>A (decay) <input type="range" id="selA" min="-2" max="-0.1" step="0.05" value="-1"><output for="selA"></output></label>
+      <label>fixed Δ (LTI) <input type="range" id="selDt" min="0.05" max="1.5" step="0.05" value="0.3"><output for="selDt"></output></label>
+    </div>
+    <canvas id="selCanvas"></canvas>
+    <p class="caption" id="selStats"></p>
+  </div>
+  <p>Selectivity breaks the convolution trick, because the kernel now changes per token. Mamba instead computes the recurrence with a <b>hardware-aware parallel scan</b>: it loads parameters into GPU SRAM, expands the state only there (state size N=16 per channel, expansion E=2), and recomputes rather than stores intermediates in the backward pass. This is the same IO-aware philosophy as <a href="attention.html#flash">FlashAttention</a>.</p>
+  <h3 id="scan">The parallel scan, visualized</h3>
+  <div class="demo">
+    <span class="demo-title">Associative scan of hₜ = aₜhₜ₋₁ + bₜ</span>
+    <div id="scanStepper"></div>
+  </div>
+  <h3 id="mamba2">Mamba-2 and state-space duality</h3>
+  <p>Dao &amp; Gu (2024) showed that when A is a scalar times identity per head, the selective SSM equals a form of <b>masked linear attention</b>: \(y = (L \circ CB^\top)\,x\) with \(L_{ts} = \prod_{s&lt;i\le t} a_i\), a lower-triangular "decay mask". This <b>SSD</b> view lets Mamba-2 use matrix multiplications (tensor cores) on chunks plus a short recurrence between chunks. It runs 2–8× faster than Mamba-1 and allows much larger states (N=64–256).</p>
+  <div class="formula">$$\underbrace{\text{softmax}(QK^\top \odot M)V}_{\text{attention}} \quad\longleftrightarrow\quad \underbrace{(L \odot C B^\top)\,X}_{\text{SSD (Mamba-2)}},\qquad L_{ts} = a_{s+1}\cdots a_t \;\; (s\le t)$$</div>
+</section>
+
+<section>
+  <span class="section-num">05</span>
+  <h2 id="recall-limits">What you give up: exact recall</h2>
+  <p>A fixed state cannot store an unbounded amount of information. Tasks that need <b>exact retrieval</b> from long contexts (associative recall, copying a long string, "find the phone number for Alice in this 100-page document", in-context few-shot lookups) favour attention. Jelassi et al. (2024, "Repeat After Me") prove that copying a length-n string needs a state that grows with n, and show Transformers learn copying far more efficiently than SSMs. Arora et al. (2023, "Zoology") trace most of the quality gap between attention-free models and attention to <b>associative recall</b>.</p>
+  <div class="demo">
+    <span class="demo-title">Recall vs. state size (schematic)</span>
+    <div class="controls"><label>state slots <input type="range" id="recState" min="4" max="256" step="4" value="16"><output for="recState"></output></label></div>
+    <canvas id="recCanvas"></canvas>
+  </div>
+</section>
+
+<section>
+  <span class="section-num">06</span>
+  <h2 id="hybrids">Hybrids: the pragmatic answer</h2>
+  <p>If a few attention layers handle exact recall, the rest can be cheap recurrent layers. Hybrids keep most of the efficiency and recover quality:</p>
+  <table class="data">
+    <tr><th>Model</th><th>Recipe</th><th>Notes</th></tr>
+    <tr><td><b>Jamba</b> (AI21, 2024)</td><td>Mamba + attention at 7:1, with MoE</td><td>256k context; first production-scale hybrid</td></tr>
+    <tr><td><b>Griffin / RecurrentGemma</b> (Google, 2024)</td><td>gated linear recurrence (RG-LRU) + local attention</td><td>fast inference, fixed memory</td></tr>
+    <tr><td><b>Samba</b> (Microsoft, 2024)</td><td>Mamba + sliding-window attention</td><td>strong length extrapolation</td></tr>
+    <tr><td><b>Zamba</b> (Zyphra, 2024)</td><td>Mamba backbone + a shared attention block</td><td>parameter-efficient attention</td></tr>
+    <tr><td><b>Nemotron-H</b> (NVIDIA, 2025)</td><td>mostly Mamba-2 layers, ~8% attention</td><td>higher throughput at similar accuracy</td></tr>
+    <tr><td><b>Qwen3-Next</b> (Alibaba, 2025)</td><td>Gated DeltaNet + gated attention at 3:1, sparse MoE</td><td>linear-attention hybrid at frontier scale</td></tr>
+    <tr><td><b>MiniMax-01</b> (2025)</td><td>"lightning" linear attention + softmax attention every 8th layer</td><td>million-token-class context</td></tr>
+  </table>
+  <div class="callout idea"><b>Rule of thumb from published ablations:</b> somewhere between 1-in-4 and 1-in-10 layers being full attention recovers most of the recall gap. Where to put them (middle layers often help) is still being explored.</div>
+</section>
+
+<section class="field-notes">
+  <span class="section-num">07</span>
+  <h2 id="ssm-field-notes">Field notes</h2>
+  <div class="notes-grid">
+    <div class="note-card limit"><h4><span class="icon r">⚠</span>Limitations</h4><ul>
+      <li>Weaker exact recall and in-context retrieval at equal size, which is why pure SSMs have not displaced Transformers at the frontier.</li>
+      <li>Kernel ecosystem: attention has years of optimization (FlashAttention, PagedAttention, FP8). SSM and linear-attention kernels are catching up (e.g. the flash-linear-attention library).</li>
+      <li>Prefix caching and speculative decoding are harder: rolling back a recurrent state needs checkpoints.</li>
+    </ul></div>
+    <div class="note-card tip"><h4><span class="icon o">✦</span>When to reach for one</h4><ul>
+      <li>Very long sequences with local or streaming structure: audio, genomics (e.g. Caduceus, Evo), time series, byte-level models.</li>
+      <li>Throughput-bound serving with long outputs, where constant memory means much bigger batches.</li>
+      <li>On-device or edge use, where memory is fixed and small.</li>
+    </ul></div>
+    <div class="note-card myth"><h4><span class="icon v">✎</span>Anecdote</h4><p>The Mamba paper was rejected from ICLR 2024 despite enormous community uptake. It became one of the most-cited architecture papers of the year anyway. Meanwhile RWKV was built largely by an open community on donated compute, starting from one developer's experiments in 2021.</p></div>
+  </div>
+  <div class="quiz" id="q-ssm"><script type="application/json">[
+    {"q":"Linear attention achieves O(n) cost by…","o":["sparsifying the attention matrix","replacing softmax with a kernel feature map so (QKᵀ)V can be computed as Q(KᵀV)","quantizing K and V","using fewer heads"],"a":1,"e":"Without the softmax coupling, matrix associativity lets you build the d×d summary KᵀV first."},
+    {"q":"In Mamba, a very small Δₜ for a token means…","o":["the token overwrites the state","the state is (almost) kept and the token is mostly ignored","the model outputs zero","the token is masked from attention"],"a":1,"e":"Ā = exp(ΔA) → 1 and B̄ ∝ Δ → 0, so the state passes through unchanged."},
+    {"q":"Why can an LTI SSM be trained as a convolution but a selective SSM cannot?","o":["Selective SSMs have no state","With input-dependent parameters the kernel differs at every position, so there is no single shared kernel","Convolutions can't run on GPUs","LTI models are nonlinear"],"a":1,"e":"Time-invariance is what makes the unrolled system a fixed convolution kernel. Mamba uses a parallel scan instead."},
+    {"q":"The recurrence hₜ = aₜhₜ₋₁ + bₜ can be parallelized because…","o":["aₜ is always 1","composition of affine maps is associative, enabling a prefix scan","it is linear in t","GPUs have many cores"],"a":1,"e":"(a₁,b₁)∘(a₂,b₂) = (a₁a₂, a₂b₁+b₂) is associative, giving O(log n) depth."},
+    {"q":"Which task most favours attention over a fixed-state model?","o":["smoothing a noisy signal","exactly copying a 5,000-character string seen earlier","counting tokens","predicting the next byte of audio"],"a":1,"e":"Exact copying needs memory that grows with the content; attention keeps everything in its KV cache."}
+  ]</script></div>
+  <div class="nextprev">
+    <a href="rag-agents.html"><small>Previous</small>← RAG &amp; agents</a>
+    <a class="next" href="interpretability.html"><small>Next</small>Interpretability →</a>
+  </div>
+</section>
+
+</main>
+</div>
+</body>
+</html>

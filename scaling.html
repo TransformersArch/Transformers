@@ -1,0 +1,194 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Scaling laws &amp; distributed training — Transformers, Visually</title>
+<link rel="icon" type="image/svg+xml" href="assets/favicon.svg">
+<link rel="canonical" href="https://transformersarch.github.io/scaling.html">
+<meta name="theme-color" content="#070b14">
+<meta property="og:type" content="website"><meta property="og:url" content="https://transformersarch.github.io/scaling.html"><meta property="og:title" content="Scaling laws &amp; distributed training — Transformers, Visually">
+<meta property="og:description" content="Chinchilla scaling laws, compute budgeting, data/tensor/pipeline/expert/context parallelism, ZeRO, rooflines, MFU and mixed precision, interactive."><meta property="og:image" content="https://transformersarch.github.io/assets/og.png"><meta name="twitter:card" content="summary_large_image">
+<meta name="description" content="Chinchilla scaling laws, compute budgeting, data/tensor/pipeline/expert/context parallelism, ZeRO, rooflines, MFU and mixed precision, interactive.">
+<link rel="stylesheet" href="assets/vendor/katex/katex.min.css">
+<script defer src="assets/vendor/katex/katex.min.js"></script>
+<script defer src="assets/vendor/katex/auto-render.min.js"></script>
+<link rel="stylesheet" href="assets/css/style.css">
+<script defer src="assets/js/glossary-data.js"></script>
+<script defer src="assets/js/common.js"></script>
+<script defer src="assets/js/scaling.js"></script>
+
+</head>
+<body>
+<header class="hero">
+  <div class="eyebrow">Training &amp; efficiency · the economics of scale</div>
+  <h1><span class="grad-text">Scaling laws</span> &amp; distributed training</h1>
+  <p class="lead">Why are models the size they are, trained on the data they are? How do you spread a model that doesn't fit on one GPU across thousands of them? This page covers the empirical laws that turned model building into engineering, and the parallelism strategies (data, tensor, pipeline, expert, context) that make frontier-scale training possible, all animated.</p>
+</header>
+
+<div class="layout">
+<aside class="toc"></aside>
+<main class="content">
+
+<section>
+  <span class="section-num">01</span>
+  <h2 id="laws">Scaling laws: loss is predictable</h2>
+  <p>Kaplan et al. (2020) found that language-model loss falls as a smooth <b>power law</b> in parameters N, data D and compute C, over many orders of magnitude, with architecture details (depth vs width, heads) mattering surprisingly little. Hoffmann et al. (2022, "Chinchilla") refit the laws with learning-rate schedules matched to each run length. They concluded that N and D should grow <b>equally</b> with compute, at ≈ <b>20 tokens per parameter</b>, so most 2020–21 models were badly under-trained.</p>
+  <div class="formula">$$L(N, D) = E + \frac{A}{N^{\alpha}} + \frac{B}{D^{\beta}},\qquad C \approx 6ND,\qquad N_{\text{opt}} \propto C^{\,\beta/(\alpha+\beta)},\; D_{\text{opt}} \propto C^{\,\alpha/(\alpha+\beta)}$$</div>
+  <p>E is the irreducible entropy of text. The other two terms are the penalties for finite model size and finite data. Below, <b>IsoFLOP curves</b>: for each fixed compute budget, sweeping model size traces a U-shape. Too small a model can't absorb the data; too large a model sees too few tokens. The minima (dots) trace the compute-optimal frontier. (Fit: Chinchilla approach 3 as re-estimated by Besiroglu et al., 2024: E=1.82, A=482, B=2085, α=0.348, β=0.366.)</p>
+  <div class="demo">
+    <span class="demo-title">IsoFLOP curves</span>
+    <div class="controls"><label>highlight budget (FLOPs) <input type="range" id="isoC" min="19" max="25" value="23"><output for="isoC"></output></label></div>
+    <canvas id="isoCanvas"></canvas>
+    <p class="caption" id="isoStats"></p>
+  </div>
+  <h3 id="overtraining">Beyond Chinchilla: over-training for cheap inference</h3>
+  <p>Chinchilla minimizes <i>training</i> compute for a target loss. A model that will serve trillions of tokens should be <b>smaller and trained longer</b>: you pay more once in training to save on every token served (Sardana et al., 2023). Llama 3 8B was trained on ~15T tokens, about 1,900 tokens/param and ~95× "Chinchilla-optimal", and kept improving.</p>
+  <div class="demo">
+    <span class="demo-title">Over-training trade-off</span>
+    <div class="controls">
+      <label>params N <input type="range" id="otN" min="1" max="400" value="8"><output for="otN"></output></label>
+      <label>tokens D <input type="range" id="otD" min="0.1" max="40" step="0.1" value="15"><output for="otD"></output></label>
+    </div>
+    <div id="otOut"></div>
+  </div>
+  <div class="callout warn"><b>Data wall.</b> High-quality public text is estimated at the order of tens of trillions of tokens (Villalobos et al., 2024). Frontier runs are approaching it, which drives work on synthetic data, multi-epoch training (repeating data up to ~4 epochs costs little; Muennighoff et al., 2023), multimodal data and the <a href="reasoning.html">test-time compute</a> axis.</div>
+</section>
+
+<section>
+  <span class="section-num">02</span>
+  <h2 id="compute-budget">Compute budgeting: the 6ND rule</h2>
+  <p>A forward pass costs ≈ 2 FLOPs per parameter per token (one multiply, one add). The backward pass costs ≈ 2× forward. So training costs <b>≈ 6·N·D</b> FLOPs, plus attention's \(6\,n_{\text{layer}}\,n_{\text{ctx}}\,d\) per token, which matters at long contexts. Divide by sustained throughput to get time:</p>
+  <div class="formula">$$\text{time} = \frac{6ND}{\#\text{GPUs}\times \text{peak FLOP/s}\times \text{MFU}}$$</div>
+  <div class="demo">
+    <span class="demo-title">Training-time calculator</span>
+    <div class="controls">
+      <label>params (B) <input type="range" id="ttN" min="1" max="1000" value="70"><output for="ttN"></output></label>
+      <label>tokens (T) <input type="range" id="ttD" min="0.1" max="30" step="0.1" value="15"><output for="ttD"></output></label>
+      <label>GPUs <input type="range" id="ttG" min="8" max="32768" step="8" value="4096"><output for="ttG"></output></label>
+      <label>MFU % <input type="range" id="ttM" min="10" max="70" value="40"><output for="ttM"></output></label>
+      <label>GPU <select id="ttGpu"><option value="312">A100 (312 TF bf16)</option><option value="989" selected>H100 (989 TF bf16)</option><option value="2250">B200 (~2.25 PF bf16)</option></select></label>
+    </div>
+    <div id="ttOut"></div>
+  </div>
+  <p class="small muted">Sanity check: Llama 3 405B (≈3.8×10²⁵ FLOPs) used up to 16k H100s at a reported 38–43% MFU, for roughly two to three months of wall-clock including interruptions.</p>
+</section>
+
+<section>
+  <span class="section-num">03</span>
+  <h2 id="parallelism">Parallelism strategies</h2>
+  <p>A 70B model needs ~1.1 TB just for bf16 weights, gradients and Adam states, far beyond one 80 GB GPU. Training splits the work along several axes at once, called <b>"3D/4D/5D parallelism"</b>. Pick a strategy to see what is split and what must be communicated:</p>
+  <div class="demo">
+    <span class="demo-title">Parallelism visualizer (4 GPUs)</span>
+    <div class="controls"><span class="btn-group pill-tabs" id="parMode"><button class="btn active" data-v="dp">Data (DDP)</button><button class="btn" data-v="fsdp">FSDP / ZeRO-3</button><button class="btn" data-v="tp">Tensor</button><button class="btn" data-v="pp">Pipeline</button><button class="btn" data-v="ep">Expert</button><button class="btn" data-v="cp">Context (ring)</button></span></div>
+    <canvas id="parCanvas"></canvas>
+    <p class="caption" id="parTxt"></p>
+  </div>
+  <h3 id="zero">ZeRO: removing redundancy from data parallelism</h3>
+  <p>With mixed-precision Adam, each parameter costs 2 (bf16 weight) + 2 (bf16 grad) + 12 (fp32 master weight, m, v) = <b>16 bytes</b>. Plain DDP replicates all of it on every GPU. ZeRO (Rajbhandari et al., 2020) shards it in stages:</p>
+  <div class="demo">
+    <span class="demo-title">ZeRO memory per GPU</span>
+    <div class="controls">
+      <label>model size <input type="range" id="zN" min="1" max="405" value="70"><output for="zN"></output></label>
+      <label>data-parallel GPUs <input type="range" id="zG" min="1" max="512" value="64"><output for="zG"></output></label>
+    </div>
+    <div id="zBars"></div>
+    <p class="caption" id="zNote"></p>
+  </div>
+  <h3 id="tensor-parallel">Tensor parallelism: the maths</h3>
+  <p>For an MLP \(Y = \text{GeLU}(XA)B\), split A by <b>columns</b> across GPUs: \(A = [A_1, A_2]\), so each GPU computes \(\text{GeLU}(XA_i)\) independently (GeLU is elementwise). Then split B by <b>rows</b>: \(Y = \text{GeLU}(XA_1)B_1 + \text{GeLU}(XA_2)B_2\). That needs a single all-reduce sum. Attention is split by heads in the same way (Shoeybi et al., 2019, Megatron-LM).</p>
+  <div class="formula">$$Y = \sum_{i=1}^{t} \text{GeLU}(X A_{[:,i]})\,B_{[i,:]} \quad\Rightarrow\quad \text{1 all-reduce forward} + \text{1 backward per block}$$</div>
+  <h3 id="pipeline">Pipeline schedules and the bubble</h3>
+  <div class="demo">
+    <span class="demo-title">Pipeline schedule</span>
+    <div class="controls">
+      <span class="btn-group pill-tabs" id="ppSched"><button class="btn active" data-v="gpipe">GPipe (all F then all B)</button><button class="btn" data-v="1f1b">1F1B</button></span>
+      <label>stages p <input type="range" id="ppP" min="2" max="8" value="4"><output for="ppP"></output></label>
+      <label>micro-batches m <input type="range" id="ppM" min="1" max="16" value="8"><output for="ppM"></output></label>
+    </div>
+    <canvas id="ppCanvas"></canvas>
+    <p class="caption" id="ppStats"></p>
+  </div>
+  <p>1F1B has the <i>same</i> bubble as GPipe but caps stored activations at p micro-batches instead of m. Interleaved schedules (virtual stages) and zero-bubble schedules (splitting the backward pass into input-gradient and weight-gradient parts) cut the bubble further. DeepSeek-V3's <b>DualPipe</b> overlaps forward/backward compute with communication.</p>
+  <h3 id="layout">Putting it together</h3>
+  <table class="data">
+    <tr><th>Axis</th><th>Splits</th><th>Communication</th><th>Where it goes</th></tr>
+    <tr><td>Tensor (TP)</td><td>weight matrices</td><td>all-reduce per layer (heavy)</td><td>inside a node (NVLink), ≤ 8</td></tr>
+    <tr><td>Context (CP)</td><td>sequence</td><td>KV ring pass</td><td>long-context phases</td></tr>
+    <tr><td>Expert (EP)</td><td>MoE experts</td><td>all-to-all</td><td>within or across nodes</td></tr>
+    <tr><td>Pipeline (PP)</td><td>layers</td><td>point-to-point activations</td><td>across nodes</td></tr>
+    <tr><td>Data / FSDP</td><td>batch (and states)</td><td>all-reduce / gather-scatter</td><td>outermost, across everything</td></tr>
+  </table>
+  <p>Example: Llama 3 405B used TP=8 × CP (for long context) × PP=16 × DP (FSDP) over 16,384 H100s.</p>
+</section>
+
+<section>
+  <span class="section-num">04</span>
+  <h2 id="mfu">MFU, rooflines &amp; being memory-bound</h2>
+  <p><b>Model FLOPs Utilization</b> is the fraction of the hardware's peak FLOP/s spent on the model's useful FLOPs (6N per token for training, excluding recomputation). 35–55% is good for large dense training. The <b>roofline model</b> explains the ceiling: a kernel's throughput is limited either by compute or by memory bandwidth × arithmetic intensity (FLOPs per byte moved).</p>
+  <div class="formula">$$\text{attainable FLOP/s} = \min\big(\text{peak FLOP/s},\; \text{bandwidth}\times\text{arithmetic intensity}\big)$$</div>
+  <div class="demo">
+    <span class="demo-title">Roofline</span>
+    <div class="controls">
+      <span class="btn-group pill-tabs" id="roofGpu"><button class="btn" data-v="a100">A100</button><button class="btn active" data-v="h100">H100</button><button class="btn" data-v="b200">B200</button></span>
+      <label>decode batch size <input type="range" id="roofB" min="0" max="10" value="0"><output for="roofB"></output></label>
+    </div>
+    <canvas id="roofCanvas"></canvas>
+    <p class="caption" id="roofStats"></p>
+  </div>
+  <h3 id="mixed-precision">Mixed precision</h3>
+  <ul>
+    <li><b>bf16</b> (8 exponent bits, same range as fp32) is the default; fp16 needs <b>loss scaling</b> to keep small gradients from underflowing.</li>
+    <li>Keep an <b>fp32 master copy</b> of weights for the optimizer update. Tiny updates vanish if added to bf16 weights directly.</li>
+    <li><b>FP8 training</b> (H100+): e4m3 for forward, e5m2 for gradients, with per-tensor or block-wise scaling. DeepSeek-V3 trained in FP8 with fine-grained 1×128 / 128×128 tile scaling. MXFP8/MXFP4 microscaling formats arrive with Blackwell.</li>
+  </ul>
+</section>
+
+<section>
+  <span class="section-num">05</span>
+  <h2 id="stability">Keeping giant runs alive</h2>
+  <ul>
+    <li><b>Loss spikes</b>: mitigated by lower LR, warm-up, gradient clipping, QK-norm, z-loss on logits, and skipping bad batches or rolling back to a checkpoint.</li>
+    <li><b>Hardware failures</b> are routine: Meta reported 419 unexpected interruptions in 54 days of Llama 3 405B pre-training (≈ one every 3 hours). Fast asynchronous checkpointing and automated restarts are essential.</li>
+    <li><b>Learning-rate schedules</b>: cosine decay, or <b>WSD</b> (warm-up, stable, decay), which lets you branch off a "cool-down" at any point and makes scaling-law sweeps cheaper.</li>
+    <li><b>Hyper-parameter transfer</b>: <a href="advanced.html#mup">μP</a> lets you tune on a small proxy model and reuse the settings at scale.</li>
+  </ul>
+</section>
+
+<section class="field-notes">
+  <span class="section-num">06</span>
+  <h2 id="scaling-field-notes">Field notes</h2>
+  <div class="notes-grid">
+    <div class="note-card limit"><h4><span class="icon r">⚠</span>Limits of the laws</h4><ul>
+      <li>They predict <b>loss</b>, not specific abilities. Downstream metrics can look "emergent" (sudden), partly an artifact of discontinuous metrics like exact match (Schaeffer et al., 2023).</li>
+      <li>Constants depend on data mix, tokenizer and architecture. Re-fit for your setup.</li>
+      <li>Data quality shifts the curve: filtered or synthetic data can beat scale.</li>
+    </ul></div>
+    <div class="note-card tip"><h4><span class="icon o">✦</span>Tips</h4><ul>
+      <li>Start with FSDP alone; add TP when a layer doesn't fit or the per-GPU batch gets too small; add PP only when going multi-node with huge models.</li>
+      <li>Profile first. Most low-MFU runs are data-loader-, communication- or small-kernel-bound.</li>
+      <li>Global batch size has a "critical" value (McCandlish et al., 2018). Beyond it, more data parallelism stops reducing steps.</li>
+    </ul></div>
+    <div class="note-card cap"><h4><span class="icon q">⌁</span>Capacity rules of thumb</h4><ul>
+      <li>Model states ≈ 16 bytes/param (mixed-precision Adam) before sharding.</li>
+      <li>Activation memory per layer ≈ s·b·h·(34 + 5·a·s/h) bytes without recomputation (Korthikanti et al., 2022). FlashAttention removes the s² term.</li>
+      <li>Use the full <a href="training.html#capacity">capacity planner</a> for training and serving estimates.</li>
+    </ul></div>
+  </div>
+  <div class="quiz" id="q-scaling"><script type="application/json">[
+    {"q":"Under Chinchilla scaling, if you 4× your compute budget you should…","o":["4× the parameters","2× parameters and 2× tokens","4× the tokens only","16× the parameters"],"a":1,"e":"N_opt and D_opt both scale ≈ √C, so each roughly doubles."},
+    {"q":"Approximately how many FLOPs does it take to train a 7B model on 2T tokens?","o":["1.4e22","8.4e22","8.4e19","2.8e23"],"a":1,"e":"6 × 7e9 × 2e12 = 8.4e22."},
+    {"q":"Why is tensor parallelism usually kept within a single node?","o":["It needs identical GPUs","It all-reduces activations every layer, which needs NVLink-class bandwidth","It doesn't support bf16","Pipeline parallelism forbids it"],"a":1,"e":"Per-layer collectives are latency- and bandwidth-critical; inter-node links are ~10× slower."},
+    {"q":"ZeRO-3 / FSDP reduces per-GPU memory for model states to about…","o":["16Ψ","16Ψ / N_d","4Ψ + 12Ψ/N_d","2Ψ"],"a":1,"e":"Parameters, gradients and optimizer states are all sharded across the N_d data-parallel ranks."},
+    {"q":"Batch-1 decoding on an H100 is…","o":["compute-bound","memory-bandwidth-bound, at ~1 FLOP/byte","network-bound","I/O-bound on disk"],"a":1,"e":"Every weight is read for just 2 FLOPs per sequence, far below the ~300 FLOP/byte ridge point."}
+  ]</script></div>
+  <div class="nextprev">
+    <a href="vjepa.html"><small>Previous</small>← V-JEPA</a>
+    <a class="next" href="advanced.html"><small>Next</small>Advanced techniques →</a>
+  </div>
+</section>
+
+</main>
+</div>
+</body>
+</html>

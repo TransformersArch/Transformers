@@ -8,15 +8,15 @@
 <link rel="canonical" href="https://transformersarch.github.io/architecture.html">
 <meta name="theme-color" content="#070b14">
 <meta property="og:type" content="website"><meta property="og:url" content="https://transformersarch.github.io/architecture.html"><meta property="og:title" content="The Complete Transformer Architecture — Transformers, Visually">
-<meta property="og:description" content="Interactive, animated deep dives into Transformers: attention, multimodal generation, fine-tuning, distillation, quantization and V-JEPA."><meta name="twitter:card" content="summary">
+<meta property="og:description" content="Interactive, animated deep dives into Transformers: attention, multimodal generation, fine-tuning, distillation, quantization and V-JEPA."><meta property="og:image" content="https://transformersarch.github.io/assets/og.png"><meta name="twitter:card" content="summary_large_image">
 <meta name="description" content="Interactive, animated deep dives into Transformers: attention, multimodal generation, fine-tuning, distillation, quantization and V-JEPA.">
-<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
-<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
-<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
-<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&family=JetBrains+Mono:wght@400;500;700&display=swap">
+<link rel="stylesheet" href="assets/vendor/katex/katex.min.css">
+<script defer src="assets/vendor/katex/katex.min.js"></script>
+<script defer src="assets/vendor/katex/auto-render.min.js"></script>
 <link rel="stylesheet" href="assets/css/style.css">
-<script defer src="assets/js/capacity.js"></script>
+<script defer src="assets/js/glossary-data.js"></script>
 <script defer src="assets/js/common.js"></script>
+<script defer src="assets/js/capacity.js"></script>
 <script defer src="assets/js/architecture.js"></script>
 <style>
   #archSvg { width: 100%; height: auto; }
@@ -137,6 +137,19 @@
     </div>
     <p class="caption">"_" marks the end of a word (GPT-2 marks a word <i>start</i> with "Ġ" instead). Real tokenizers train on
       terabytes of text and do 30k–200k merges, but the algorithm is exactly this loop.</p>
+  </div>
+
+  <h3 id="real-tokenizer">A real GPT tokenizer, in your browser</h3>
+  <p>The toy trainer above learns a handful of merges. Here are the real vocabularies: GPT-2's 50k, GPT-4's ~100k (<code>cl100k_base</code>) and GPT-4o's ~200k (<code>o200k_base</code>), loaded on demand through the open-source <code>js-tiktoken</code> library (≈1–4 MB download). Try numbers, code, emoji, non-English text and leading spaces.</p>
+  <div class="demo">
+    <span class="demo-title">tiktoken</span>
+    <div class="controls">
+      <span class="btn-group pill-tabs" id="tkEnc"><button class="btn" data-v="gpt2">GPT-2 (r50k)</button><button class="btn active" data-v="cl100k_base">GPT-4 (cl100k)</button><button class="btn" data-v="o200k_base">GPT-4o (o200k)</button></span>
+      <button class="btn primary" id="tkLoad">Load tokenizer</button>
+    </div>
+    <textarea id="tkText" rows="3" style="width:100%;background:#070b14;color:#e6ecf7;border:1px solid #22304d;border-radius:8px;padding:.6rem;font-family:var(--mono)">How many r's are in "strawberry"? 12345 + 67890 = 80235. Transformers sont géniaux! 🤖 def f(x): return x**2</textarea>
+    <div class="tokens" id="tkOut" style="margin-top:.6rem"></div>
+    <p class="caption" id="tkStats">Press “Load tokenizer” (needs an internet connection).</p>
   </div>
 
   <div class="table-wrap"><table class="data">
@@ -578,6 +591,7 @@
       sinusoidal position encodings have entries of magnitude ~1. Scaling by √d puts token information on the same scale as position information, so neither drowns the other.</p></details>
   </div>
 
+  <div class="quiz" id="q-architecture"><script type="application/json">[{"q": "Why do Transformers need positional information at all?", "o": ["Attention is permutation-equivariant: without it, shuffling the tokens shuffles the outputs identically", "Softmax requires it", "To reduce parameters", "Embeddings are too small"], "a": 0, "e": "Self-attention treats its input as a set. Order must be injected via absolute embeddings, RoPE or biases such as ALiBi."}, {"q": "In a pre-LN block, LayerNorm is applied…", "o": ["after the residual addition", "to the input of each sublayer, inside the residual branch", "only at the output", "only to the embeddings"], "a": 1, "e": "x + f(LN(x)) keeps an identity path from input to output, which stabilizes deep training."}, {"q": "Roughly what fraction of a standard dense block's parameters are in the MLP (d_ff = 4d)?", "o": ["1/3", "1/2", "2/3", "9/10"], "a": 2, "e": "Attention has 4d² parameters and the MLP 8d², so the MLP holds 2/3."}, {"q": "Top-p (nucleus) sampling…", "o": ["keeps the p most likely tokens", "keeps the smallest set of tokens whose cumulative probability ≥ p", "sets temperature to p", "samples from the top-1 token with probability p"], "a": 1, "e": "The candidate set adapts: it is small when the model is confident and large when uncertain."}, {"q": "What does the KV cache store during generation?", "o": ["past queries", "past keys and values for every layer", "the attention matrices", "the logits"], "a": 1, "e": "Each new token needs only its own query; the keys and values of earlier tokens are reused from the cache."}]</script></div>
   <div class="nextprev">
     <a href="index.html"><small>Back</small>Home</a>
     <a class="next" href="attention.html"><small>Next</small>Attention deep dive →</a>

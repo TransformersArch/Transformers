@@ -1,0 +1,246 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Advanced techniques — Transformers, Visually</title>
+<link rel="icon" type="image/svg+xml" href="assets/favicon.svg">
+<link rel="canonical" href="https://transformersarch.github.io/advanced.html">
+<meta name="theme-color" content="#070b14">
+<meta property="og:type" content="website"><meta property="og:url" content="https://transformersarch.github.io/advanced.html"><meta property="og:title" content="Advanced techniques — Transformers, Visually">
+<meta property="og:description" content="Mixture-of-experts routing, RoPE scaling and long context, speculative decoding, MLA, multi-token prediction, μP, Muon and other optimizers, and model merging."><meta property="og:image" content="https://transformersarch.github.io/assets/og.png"><meta name="twitter:card" content="summary_large_image">
+<meta name="description" content="Mixture-of-experts routing, RoPE scaling and long context, speculative decoding, MLA, multi-token prediction, μP, Muon and other optimizers, and model merging.">
+<link rel="stylesheet" href="assets/vendor/katex/katex.min.css">
+<script defer src="assets/vendor/katex/katex.min.js"></script>
+<script defer src="assets/vendor/katex/auto-render.min.js"></script>
+<link rel="stylesheet" href="assets/css/style.css">
+<script defer src="assets/js/glossary-data.js"></script>
+<script defer src="assets/js/common.js"></script>
+<script defer src="assets/js/advanced.js"></script>
+
+</head>
+<body>
+<header class="hero">
+  <div class="eyebrow">Training &amp; efficiency · the modern toolkit</div>
+  <h1><span class="grad-text">Advanced techniques</span><br>inside frontier models</h1>
+  <p class="lead">The 2017 Transformer is still recognizable in every frontier model, but dozens of refinements have accumulated around it. This page is a deep dive into the ones that matter most: <b>mixture-of-experts</b> routing, <b>long-context</b> extension, <b>speculative decoding</b>, <b>multi-head latent attention</b>, <b>multi-token prediction</b>, <b>μP</b>, modern <b>optimizers</b> and <b>model merging</b>. Each one comes with a working simulation.</p>
+</header>
+
+<div class="layout">
+<aside class="toc"></aside>
+<main class="content">
+
+<section>
+  <span class="section-num">01</span>
+  <h2 id="moe">Mixture of experts, in depth</h2>
+  <p>A sparse MoE layer replaces one big MLP with E smaller "experts" and a <b>router</b> that sends each token to only k of them. Parameters (knowledge capacity) grow with E while compute per token grows only with k. DeepSeek-V3 has 671B total but 37B active parameters per token; Mixtral 8×7B has 47B total and 13B active.</p>
+  <div class="formula">$$y = \sum_{i \in \text{TopK}(g(x))} g_i(x)\, E_i(x),\qquad g(x) = \operatorname{softmax}(W_r x)$$</div>
+  <p>The hard part is <b>load balance</b>. Routers collapse onto a few favourite experts; overloaded experts exceed their <b>capacity</b> and drop tokens, while idle ones waste memory. Simulate a skewed router, then train it with a balancing method:</p>
+  <div class="demo">
+    <span class="demo-title">Router load simulator</span>
+    <div class="controls">
+      <button class="btn primary" id="moeRun">▶ Train router</button>
+      <span class="btn-group pill-tabs" id="moeBal"><button class="btn active" data-v="none">no balancing</button><button class="btn" data-v="aux">auxiliary loss</button><button class="btn" data-v="bias">aux-loss-free bias</button></span>
+    </div>
+    <div class="controls">
+      <label>experts E <input type="range" id="moeE" min="4" max="16" value="8"><output for="moeE"></output></label>
+      <label>top-k <input type="range" id="moeK" min="1" max="4" value="2"><output for="moeK"></output></label>
+      <label>capacity factor <input type="range" id="moeCF" min="1" max="2" step="0.05" value="1.25"><output for="moeCF"></output></label>
+      <label>router skew <input type="range" id="moeSkew" min="0" max="3" step="0.1" value="1.2"><output for="moeSkew"></output></label>
+    </div>
+    <canvas id="moeCanvas"></canvas>
+    <p class="caption" id="moeStats"></p>
+  </div>
+  <div class="formula">$$\mathcal{L}_{\text{aux}} = \alpha\, E \sum_{i=1}^{E} f_i\, P_i,\qquad f_i = \text{fraction of tokens routed to } i,\quad P_i = \text{mean router prob of } i$$</div>
+  <ul>
+    <li><b>Switch Transformer</b> (Fedus et al., 2021): top-1 routing, capacity factor, and the auxiliary loss above.</li>
+    <li><b>Fine-grained + shared experts</b> (DeepSeekMoE, 2024): many small experts (e.g. 256, top-8) for specialization, plus always-on shared experts for common knowledge.</li>
+    <li><b>Auxiliary-loss-free balancing</b> (DeepSeek-V3): add a per-expert bias to the routing scores <i>for selection only</i>, nudged down when an expert is overloaded and up when it is underused. This balances load without an extra gradient fighting the language-modelling loss.</li>
+    <li><b>Dropless MoE</b> (MegaBlocks): block-sparse kernels process variable-size expert batches, so no token is dropped.</li>
+    <li><b>Serving</b>: all experts must sit in memory even though few run, so MoE is memory-heavy and compute-light. That suits expert parallelism across many GPUs at large batch, and makes it awkward at batch 1 on a single GPU.</li>
+  </ul>
+</section>
+
+<section>
+  <span class="section-num">02</span>
+  <h2 id="long-context">Long context: stretching RoPE and beyond</h2>
+  <p>RoPE rotates each pair of dimensions at a frequency \(\theta_i = b^{-2i/d}\). Dimension pairs with short wavelengths encode local order; long-wavelength pairs encode global position. If a model has never seen rotation angles beyond its training length, it breaks when they appear. Context-extension methods rescale the frequencies so that long inputs produce angles the model has already seen:</p>
+  <div class="demo">
+    <span class="demo-title">RoPE wavelength per dimension</span>
+    <div class="controls">
+      <span class="btn-group pill-tabs" id="ropeM"><button class="btn" data-v="pi">Position Interpolation</button><button class="btn" data-v="ntk">NTK-aware</button><button class="btn active" data-v="yarn">YaRN</button></span>
+      <label>scale factor s <input type="range" id="ropeS" min="2" max="32" value="8"><output for="ropeS"></output></label>
+    </div>
+    <canvas id="ropeCanvas"></canvas>
+    <p class="caption" id="ropeNote"></p>
+  </div>
+  <div class="notes-grid">
+    <div class="note-card"><h4><span class="icon k">⟳</span>Ring attention</h4><p>Shard the sequence across devices and pass K/V blocks around a ring, computing blockwise attention with an online softmax. Context length then scales with device count (Liu et al., 2023). See <a href="scaling.html#parallelism">context parallelism</a>.</p></div>
+    <div class="note-card"><h4><span class="icon q">⚓</span>Attention sinks</h4><p>Models dump attention mass on the first tokens. StreamingLLM (Xiao et al., 2023) keeps those few "sink" tokens plus a sliding window, which enables endless streaming generation with a fixed cache. It does not enable long-range recall.</p></div>
+    <div class="note-card"><h4><span class="icon v">▭</span>Sliding window + global layers</h4><p>Local-window layers (cheap, fixed KV) interleaved with occasional global layers. Examples: Mistral 7B (window 4096), Gemma 2/3 (5 local : 1 global in Gemma 3).</p></div>
+    <div class="note-card limit"><h4><span class="icon r">⚠</span>Effective ≠ advertised</h4><p>Needle-in-a-haystack is easy. Multi-hop reasoning over long contexts (RULER, NoLiMa, LongBench) shows effective context is often far shorter than the window, and quality degrades as contexts fill up ("context rot").</p></div>
+  </div>
+</section>
+
+<section>
+  <span class="section-num">03</span>
+  <h2 id="speculative">Speculative decoding: exact speed-ups</h2>
+  <p>Decoding is memory-bound: verifying 5 tokens in one forward pass costs about the same as generating 1. So let a cheap <b>draft</b> model propose γ tokens, then let the big <b>target</b> model score them all in one pass, accepting a prefix (Leviathan et al., 2023; Chen et al., 2023). The acceptance rule makes the output distribution <b>exactly</b> the target's:</p>
+  <div class="formula">$$\text{accept } x\sim q \text{ with prob. } \min\!\Big(1,\tfrac{p(x)}{q(x)}\Big);\ \text{else resample from } \frac{\max(0,\,p-q)}{\sum \max(0,\,p-q)}$$</div>
+  <div class="demo">
+    <span class="demo-title">One verification step, checked by Monte Carlo</span>
+    <div class="controls">
+      <span class="small muted">draft distribution q:</span>
+      <label>"the" <input type="range" id="sq0" min="0" max="1" step="0.01" value="0.3"><output for="sq0"></output></label>
+      <label>"a" <input type="range" id="sq1" min="0" max="1" step="0.01" value="0.4"><output for="sq1"></output></label>
+      <label>"this" <input type="range" id="sq2" min="0" max="1" step="0.01" value="0.1"><output for="sq2"></output></label>
+      <label>"our" <input type="range" id="sq3" min="0" max="1" step="0.01" value="0.15"><output for="sq3"></output></label>
+      <label>"my" <input type="range" id="sq4" min="0" max="1" step="0.01" value="0.05"><output for="sq4"></output></label>
+    </div>
+    <div id="specTable"></div>
+    <p class="caption" id="specAcc"></p>
+  </div>
+  <p>With per-token acceptance rate α and draft length γ, the expected number of tokens produced per target forward pass is \(\frac{1-\alpha^{\gamma+1}}{1-\alpha}\). Accounting for the draft's relative cost c gives the speed-up:</p>
+  <div class="demo">
+    <span class="demo-title">Expected speed-up</span>
+    <div class="controls"><label>draft cost / target cost c <input type="range" id="specC" min="0" max="0.5" step="0.01" value="0.05"><output for="specC"></output></label></div>
+    <canvas id="specCanvas"></canvas>
+  </div>
+  <ul>
+    <li><b>Draft-free variants:</b> Medusa (extra decoding heads), EAGLE-1/2/3 (a light feature-level draft head; among the fastest in practice), n-gram / prompt-lookup decoding (great for editing and code, where output copies the input), and the model's own <a href="#mtp">MTP</a> heads.</li>
+    <li><b>Tree verification</b>: verify several candidate continuations at once with a tree attention mask.</li>
+    <li><b>When it fails:</b> large batches are already compute-bound, so speculation adds work. It helps most at low batch and latency-sensitive settings.</li>
+  </ul>
+</section>
+
+<section>
+  <span class="section-num">04</span>
+  <h2 id="mla">Multi-head latent attention (MLA)</h2>
+  <p>GQA shrinks the KV cache by sharing K/V heads. MLA (DeepSeek-V2, 2024) instead caches a single low-rank <b>latent</b> \(c^{KV}_t = W^{DKV}h_t\) per token (e.g. 512 dims) and reconstructs per-head keys and values with up-projections. At inference, those up-projections can be <b>absorbed</b> into \(W_Q\) and \(W_O\), so the full K/V are never materialized. RoPE doesn't commute with that absorption, so a small separate <b>decoupled RoPE key</b> (64 dims, shared across heads) carries position.</p>
+  <div class="formula">$$c^{KV}_t = W^{DKV} h_t,\quad k^C_{t,i} = W^{UK}_i c^{KV}_t,\quad v_{t,i} = W^{UV}_i c^{KV}_t,\qquad q_{t,i}^\top k^C_{s,i} = (W^{UK\top}_i q_{t,i})^\top c^{KV}_s$$</div>
+  <div class="demo">
+    <span class="demo-title">KV cache per token</span>
+    <div class="controls">
+      <label>layers <input type="range" id="kvL" min="16" max="128" value="61"><output for="kvL"></output></label>
+      <label>query heads <input type="range" id="kvH" min="8" max="128" step="8" value="128"><output for="kvH"></output></label>
+      <label>head dim <input type="range" id="kvDh" min="64" max="256" step="64" value="128"><output for="kvDh"></output></label>
+      <label>GQA KV heads <input type="range" id="kvG" min="1" max="16" value="8"><output for="kvG"></output></label>
+      <label>MLA latent <input type="range" id="kvDc" min="128" max="1024" step="64" value="512"><output for="kvDc"></output></label>
+      <label>context (k) <input type="range" id="kvCtx" min="4" max="256" step="4" value="128"><output for="kvCtx"></output></label>
+    </div>
+    <div id="kvBars"></div>
+    <p class="caption" id="kvNote"></p>
+  </div>
+</section>
+
+<section>
+  <span class="section-num">05</span>
+  <h2 id="mtp">Multi-token prediction (MTP)</h2>
+  <p>Next-token prediction supervises one step ahead. <b>MTP</b> adds heads or small modules that also predict tokens t+2, t+3, … from the same trunk. Gloeckle et al. (2024) found it improves sample efficiency and coding ability at scale. DeepSeek-V3 uses <b>sequential</b> MTP modules (each conditions on the previous prediction's embedding) with loss weight λ. At inference the MTP modules can be dropped, or used as a built-in draft for speculative decoding: V3 reports 85–90% acceptance for the second token, giving ≈1.8× tokens per second.</p>
+  <div class="formula">$$\mathcal{L} = \mathcal{L}_{\text{next}} + \frac{\lambda}{D}\sum_{k=1}^{D}\mathcal{L}_{\text{MTP}}^{(k)},\qquad \mathcal{L}_{\text{MTP}}^{(k)} = -\frac{1}{T}\sum_t \log p^{(k)}(x_{t+k+1}\mid x_{\le t+k})$$</div>
+</section>
+
+<section>
+  <span class="section-num">06</span>
+  <h2 id="mup">μP: hyper-parameters that transfer across width</h2>
+  <p>In standard parametrization (SP) the optimal learning rate drifts as models get wider, so every scale needs a new sweep. <b>Maximal Update Parametrization</b> (Yang &amp; Hu, 2021; "Tensor Programs V", Yang et al., 2022) rescales initializations, per-layer learning rates and the output multiplier so that every layer's <i>update</i> stays Θ(1) as width → ∞. Then the optimal hyper-parameters found on a small proxy carry over to the large model ("μTransfer").</p>
+  <table class="data">
+    <tr><th>Weight (Adam)</th><th>Init variance</th><th>Learning rate</th><th>Forward multiplier</th></tr>
+    <tr><td>Input / embedding</td><td>Θ(1)</td><td>Θ(1)</td><td>1</td></tr>
+    <tr><td>Hidden (d×d)</td><td>Θ(1/fan_in)</td><td>Θ(1/width)</td><td>1</td></tr>
+    <tr><td>Output / unembedding</td><td>Θ(1)</td><td>Θ(1)</td><td>1/width (or init 1/width²)</td></tr>
+    <tr><td>Attention logits</td><td colspan="3">scale by 1/d<sub>head</sub> instead of 1/√d<sub>head</sub></td></tr>
+  </table>
+  <p class="small muted">Used by Cerebras-GPT, by MiniCPM, and in variants inside several labs. Related "u-μP" (unit-scaled μP) also makes FP8 training easier by keeping activations near unit scale.</p>
+</section>
+
+<section>
+  <span class="section-num">07</span>
+  <h2 id="optimizers">Optimizers: from Adam to Muon</h2>
+  <p>On ill-conditioned problems, steepest descent zig-zags. Adaptive methods rescale per coordinate; second-order-style methods (Shampoo, SOAP, Muon) rescale whole matrices. The race below runs on a rotated, stretched quadratic valley. Rotate the valley off-axis and watch Adam's per-coordinate scaling lose its edge, while a full preconditioner stays straight.</p>
+  <div class="demo">
+    <span class="demo-title">Optimizer race (120 steps)</span>
+    <div class="controls">
+      <label>learning rate <input type="range" id="optLR" min="0.002" max="0.08" step="0.002" value="0.03"><output for="optLR"></output></label>
+      <label>condition number <input type="range" id="optCond" min="1" max="100" value="25"><output for="optCond"></output></label>
+      <label>valley rotation <input type="range" id="optAng" min="0" max="1.57" step="0.01" value="0.5"><output for="optAng"></output></label>
+    </div>
+    <canvas id="optCanvas"></canvas>
+  </div>
+  <table class="data">
+    <tr><th>Optimizer</th><th>Update</th><th>State / param</th><th>Notes</th></tr>
+    <tr><td><b>AdamW</b></td><td>\(\hat m/(\sqrt{\hat v}+\epsilon) + \lambda\theta\)</td><td>2</td><td>the default since 2017; decoupled weight decay</td></tr>
+    <tr><td><b>Adafactor</b></td><td>factored row/col second moments</td><td>≈0</td><td>memory-light; used for T5/PaLM</td></tr>
+    <tr><td><b>Lion</b> (2023)</td><td>\(\operatorname{sign}(\beta_1 m + (1-\beta_1)g)\)</td><td>1</td><td>found by program search; needs a smaller LR and larger weight decay</td></tr>
+    <tr><td><b>Shampoo / SOAP</b></td><td>\(L^{-1/4} G R^{-1/4}\) (Kronecker preconditioner)</td><td>matrices</td><td>won the AlgoPerf benchmark (2024); SOAP runs Adam in Shampoo's eigenbasis</td></tr>
+    <tr><td><b>Muon</b> (2024)</td><td>\(\text{NewtonSchulz}(m) \approx UV^\top\) for \(m = U\Sigma V^\top\)</td><td>1</td><td>orthogonalizes each 2-D update; speed records on nanoGPT; scaled to 1T-parameter MoE (Kimi K2 with "MuonClip", 2025)</td></tr>
+  </table>
+  <div class="formula">$$\textbf{Muon:}\quad m_t = \mu m_{t-1} + g_t,\qquad W \leftarrow W - \eta\,\sqrt{\max(1, \tfrac{\text{rows}}{\text{cols}})}\;\operatorname{NS}_5(m_t),\qquad \operatorname{NS}: X \leftarrow aX + b(XX^\top)X + c(XX^\top)^2X$$</div>
+  <p class="small muted">Muon applies only to hidden 2-D weight matrices; embeddings, the output head and gains still use AdamW. The Newton–Schulz iteration (5 steps, tuned coefficients a, b, c) approximates the polar factor using only matmuls, which suits bf16 on GPUs.</p>
+</section>
+
+<section>
+  <span class="section-num">08</span>
+  <h2 id="merging">Model merging</h2>
+  <p>Fine-tunes of the same base model often sit in one linearly connected basin, so their weights can be <b>averaged</b>. A <b>task vector</b> \(\tau = \theta_{\text{FT}} - \theta_{\text{base}}\) captures what fine-tuning learned. Adding several gives multi-skill models with no extra training (Ilharco et al., 2023). <b>TIES</b> (Yadav et al., 2023) resolves interference: trim small updates, elect a sign per coordinate, then average only the agreeing values. DARE randomly drops and rescales deltas; SLERP interpolates two models along a sphere.</p>
+  <div class="demo">
+    <span class="demo-title">Task arithmetic vs. TIES (12 weights)</span>
+    <div class="controls">
+      <label>scale λ <input type="range" id="mergeLam" min="0.2" max="1.5" step="0.05" value="1"><output for="mergeLam"></output></label>
+      <label>TIES density <input type="range" id="mergeK" min="0.1" max="1" step="0.05" value="0.4"><output for="mergeK"></output></label>
+      <button class="btn" id="mergeSeed" data-seed="1">🎲 new task vectors</button>
+    </div>
+    <div id="mergeBox" style="display:flex;flex-direction:column;gap:.3rem;overflow-x:auto"></div>
+    <p class="caption" id="mergeNote"></p>
+  </div>
+</section>
+
+<section>
+  <span class="section-num">09</span>
+  <h2 id="more-tricks">More techniques worth knowing</h2>
+  <table class="data">
+    <tr><th>Technique</th><th>What it does</th><th>Seen in</th></tr>
+    <tr><td>QK-norm</td><td>LayerNorm/RMSNorm on queries and keys; prevents attention-logit blow-up and loss spikes</td><td>ViT-22B, OLMo 2, Gemma 3, Qwen3</td></tr>
+    <tr><td>Logit soft-capping</td><td>\(c\tanh(z/c)\) on attention or output logits</td><td>Gemma 2</td></tr>
+    <tr><td>z-loss</td><td>penalize \(\log^2 Z\) of the softmax normalizer to keep logits bounded</td><td>PaLM</td></tr>
+    <tr><td>Untied / tied embeddings</td><td>share input and output matrices to save parameters (common in small models)</td><td>Gemma, many small LMs</td></tr>
+    <tr><td>No biases, SwiGLU, RMSNorm, pre-norm</td><td>the "Llama recipe"</td><td>most open LLMs since 2023</td></tr>
+    <tr><td>Differential attention</td><td>difference of two softmax maps cancels attention noise</td><td>DIFF Transformer (2024)</td></tr>
+    <tr><td>Native sparse attention</td><td>learned, hardware-aligned block selection of keys</td><td>NSA (DeepSeek, 2025)</td></tr>
+    <tr><td>Byte-level / dynamic patching</td><td>drop the tokenizer; group bytes into entropy-based patches</td><td>BLT (Meta, 2024)</td></tr>
+  </table>
+</section>
+
+<section class="field-notes">
+  <span class="section-num">10</span>
+  <h2 id="advanced-field-notes">Field notes</h2>
+  <div class="notes-grid">
+    <div class="note-card limit"><h4><span class="icon r">⚠</span>Caveats</h4><ul>
+      <li>MoE models fine-tune less stably and need expert-aware parallelism and kernels.</li>
+      <li>RoPE scaling without any long-context fine-tuning degrades short-context quality somewhat. Evaluate both ends.</li>
+      <li>Merged models can look great on benchmarks while their chat behaviour becomes erratic. Test them qualitatively.</li>
+    </ul></div>
+    <div class="note-card tip"><h4><span class="icon o">✦</span>Tips</h4><ul>
+      <li>For serving speed-ups, try prompt-lookup or EAGLE speculative decoding first; they are cheap and exact.</li>
+      <li>Muon is a drop-in for hidden matrices in small and medium pre-training runs. Keep AdamW for embeddings and the head.</li>
+      <li>When extending context, mix in long documents <i>and</i> keep short data to avoid regressions.</li>
+    </ul></div>
+    <div class="note-card myth"><h4><span class="icon v">✎</span>Anecdote</h4><p>DeepSeek-V3's report put its final training run at 2.788M H800 GPU-hours (≈$5.6M at $2/hour), excluding research and ablations. The figure caused a stir in January 2025 because it came from stacking many of this page's techniques: MLA, fine-grained MoE with auxiliary-loss-free balancing, MTP, FP8 training and DualPipe.</p></div>
+  </div>
+  <div class="quiz" id="q-advanced"><script type="application/json">[
+    {"q":"In speculative decoding, what guarantees that the output distribution equals the target model's?","o":["the draft is distilled from the target","the accept/reject rule min(1, p/q) plus resampling from the normalized residual max(0, p−q)","greedy decoding","temperature 0"],"a":1,"e":"It is a rejection-sampling argument: accepted mass min(p,q) plus residual mass max(0,p−q) sums to p."},
+    {"q":"MLA reduces the KV cache by…","o":["dropping layers","caching one shared low-rank latent per token and up-projecting K/V on the fly (absorbed into Q/O)","quantizing to int4","using a sliding window"],"a":1,"e":"Only the 512-d latent plus a 64-d RoPE key are cached per layer."},
+    {"q":"YaRN leaves which RoPE dimensions (nearly) unchanged?","o":["the lowest-frequency ones","the high-frequency ones whose wavelength is much shorter than the training context","all of them","only dimension 0"],"a":1,"e":"High-frequency dims already cycle many times within the training length; interpolating them would blur local order."},
+    {"q":"The auxiliary-loss-free balancing of DeepSeek-V3 adjusts…","o":["the expert weights","a per-expert bias used only when selecting top-k experts","the capacity factor","the learning rate"],"a":1,"e":"The bias influences routing decisions, not the gating weights, so no interfering gradient is added."},
+    {"q":"Muon's update for a weight matrix approximates…","o":["the sign of the gradient","the orthogonal polar factor UVᵀ of the momentum","the diagonal Hessian","Adam's second moment"],"a":1,"e":"Newton–Schulz iterations push all singular values towards 1, equalizing the update across directions."}
+  ]</script></div>
+  <div class="nextprev">
+    <a href="scaling.html"><small>Previous</small>← Scaling &amp; distributed</a>
+    <a class="next" href="reasoning.html"><small>Next</small>Reasoning →</a>
+  </div>
+</section>
+
+</main>
+</div>
+</body>
+</html>

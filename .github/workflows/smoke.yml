@@ -1,0 +1,21 @@
+name: smoke-test
+on:
+  push:
+    branches: [main]
+  pull_request:
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - name: Syntax-check JavaScript
+        run: for f in assets/js/*.js; do node --check "$f"; done
+      - name: Search index is up to date
+        run: |
+          uv run --no-project python tools/build_search_index.py
+          git diff --exit-code assets/js/search-index.js
+      - name: Exercise every page in headless Chrome
+        run: CHROME=$(which google-chrome) uv run --no-project python tools/smoke.py

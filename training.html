@@ -8,15 +8,15 @@
 <link rel="canonical" href="https://transformersarch.github.io/training.html">
 <meta name="theme-color" content="#070b14">
 <meta property="og:type" content="website"><meta property="og:url" content="https://transformersarch.github.io/training.html"><meta property="og:title" content="Fine-tuning, Distillation &amp; Quantization — Transformers, Visually">
-<meta property="og:description" content="Interactive, animated deep dives into Transformers: attention, multimodal generation, fine-tuning, distillation, quantization and V-JEPA."><meta name="twitter:card" content="summary">
+<meta property="og:description" content="Interactive, animated deep dives into Transformers: attention, multimodal generation, fine-tuning, distillation, quantization and V-JEPA."><meta property="og:image" content="https://transformersarch.github.io/assets/og.png"><meta name="twitter:card" content="summary_large_image">
 <meta name="description" content="Interactive, animated deep dives into Transformers: attention, multimodal generation, fine-tuning, distillation, quantization and V-JEPA.">
-<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
-<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
-<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
-<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&family=JetBrains+Mono:wght@400;500;700&display=swap">
+<link rel="stylesheet" href="assets/vendor/katex/katex.min.css">
+<script defer src="assets/vendor/katex/katex.min.js"></script>
+<script defer src="assets/vendor/katex/auto-render.min.js"></script>
 <link rel="stylesheet" href="assets/css/style.css">
-<script defer src="assets/js/capacity.js"></script>
+<script defer src="assets/js/glossary-data.js"></script>
 <script defer src="assets/js/common.js"></script>
+<script defer src="assets/js/capacity.js"></script>
 <script defer src="assets/js/training.js"></script>
 <style>
   .bits { display: flex; flex-wrap: wrap; gap: 2px; margin: .6rem 0; }
@@ -392,6 +392,7 @@
       It was an early proof that distillation works for Transformers.</div>
   </div>
 
+  <div class="quiz" id="q-training"><script type="application/json">[{"q": "LoRA with rank r on a d×k matrix trains how many parameters?", "o": ["d·k", "r·(d+k)", "r²", "d+k"], "a": 1, "e": "B is d×r and A is r×k."}, {"q": "QLoRA stores the frozen base model in…", "o": ["fp32", "bf16", "4-bit NF4 (with double-quantized scales)", "int8 only"], "a": 2, "e": "Adapters train in 16-bit while the base is dequantized on the fly."}, {"q": "DPO removes the need for…", "o": ["preference data", "a separately trained reward model and RL sampling loop", "a reference model", "SFT"], "a": 1, "e": "It optimizes a closed-form loss on chosen/rejected pairs against a frozen reference policy."}, {"q": "Why use a temperature T > 1 in knowledge distillation?", "o": ["to speed training", "to soften the teacher's distribution and expose 'dark knowledge' in small probabilities", "to quantize", "to remove the hard-label loss"], "a": 1, "e": "The relative probabilities of wrong classes carry similarity information; the loss is scaled by T²."}, {"q": "Activation outliers make which kind of quantization hardest?", "o": ["weight-only int4 with groups", "per-tensor activation int8 (W8A8)", "bf16", "fp32"], "a": 1, "e": "A few huge channels inflate the scale for every value. SmoothQuant migrates difficulty into the weights."}]</script></div>
   <div class="nextprev">
     <a href="generative.html"><small>Previous</small>← Audio · Image · Video</a>
     <a class="next" href="vjepa.html"><small>Next</small>V-JEPA →</a>

@@ -8,15 +8,15 @@
 <link rel="canonical" href="https://transformersarch.github.io/generative.html">
 <meta name="theme-color" content="#070b14">
 <meta property="og:type" content="website"><meta property="og:url" content="https://transformersarch.github.io/generative.html"><meta property="og:title" content="Audio, Image &amp; Video Generation + vLLM — Transformers, Visually">
-<meta property="og:description" content="Interactive, animated deep dives into Transformers: attention, multimodal generation, fine-tuning, distillation, quantization and V-JEPA."><meta name="twitter:card" content="summary">
+<meta property="og:description" content="Interactive, animated deep dives into Transformers: attention, multimodal generation, fine-tuning, distillation, quantization and V-JEPA."><meta property="og:image" content="https://transformersarch.github.io/assets/og.png"><meta name="twitter:card" content="summary_large_image">
 <meta name="description" content="Interactive, animated deep dives into Transformers: attention, multimodal generation, fine-tuning, distillation, quantization and V-JEPA.">
-<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
-<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
-<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
-<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&family=JetBrains+Mono:wght@400;500;700&display=swap">
+<link rel="stylesheet" href="assets/vendor/katex/katex.min.css">
+<script defer src="assets/vendor/katex/katex.min.js"></script>
+<script defer src="assets/vendor/katex/auto-render.min.js"></script>
 <link rel="stylesheet" href="assets/css/style.css">
-<script defer src="assets/js/capacity.js"></script>
+<script defer src="assets/js/glossary-data.js"></script>
 <script defer src="assets/js/common.js"></script>
+<script defer src="assets/js/capacity.js"></script>
 <script defer src="assets/js/generative.js"></script>
 </head>
 <body>
@@ -440,8 +440,9 @@ print(outputs[0].outputs[0].text)</code></pre>
       special separator tokens and timestamps. Long videos are subsampled and token-merged (e.g. 2×2 pooling) to fit the context window.</p></details>
   </div>
 
+  <div class="quiz" id="q-generative"><script type="application/json">[{"q": "A 224×224 image with 16×16 patches becomes how many ViT tokens (excluding CLS)?", "o": ["14", "196", "256", "50,176"], "a": 1, "e": "(224/16)² = 14² = 196."}, {"q": "Classifier-free guidance combines…", "o": ["two different models", "conditional and unconditional predictions: ε_u + w(ε_c − ε_u)", "the encoder and decoder", "noise schedules"], "a": 1, "e": "Extrapolating away from the unconditional prediction strengthens prompt adherence."}, {"q": "Latent diffusion is cheaper than pixel diffusion because…", "o": ["it uses fewer parameters", "denoising happens in a compressed VAE latent (e.g. 8× downsampled per side)", "it skips the noise schedule", "it is autoregressive"], "a": 1, "e": "An 8× spatial compression means 64× fewer positions to process."}, {"q": "Residual vector quantization (RVQ) in audio codecs…", "o": ["uses one huge codebook", "quantizes the residual error with successive codebooks, coarse to fine", "quantizes only phase", "is lossless"], "a": 1, "e": "Each stage encodes what the previous stages missed; dropping later stages lowers the bitrate."}, {"q": "PagedAttention mainly fixes…", "o": ["slow matmuls", "KV-cache memory fragmentation and over-reservation", "tokenizer speed", "quantization error"], "a": 1, "e": "Fixed-size blocks allocated on demand (like OS pages) let vLLM pack far more sequences into memory."}]</script></div>
   <div class="nextprev">
-    <a href="attention.html"><small>Previous</small>← Attention</a>
+    <a href="tinygpt.html"><small>Previous</small>← Tiny GPT</a>
     <a class="next" href="training.html"><small>Next</small>Fine-tune · Distil · Quantize →</a>
   </div>
 </section>

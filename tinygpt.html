@@ -1,0 +1,206 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tiny GPT — train a Transformer in your browser — Transformers, Visually</title>
+<link rel="icon" type="image/svg+xml" href="assets/favicon.svg">
+<link rel="canonical" href="https://transformersarch.github.io/tinygpt.html">
+<meta name="theme-color" content="#070b14">
+<meta property="og:type" content="website"><meta property="og:url" content="https://transformersarch.github.io/tinygpt.html"><meta property="og:title" content="Tiny GPT — train a Transformer in your browser — Transformers, Visually">
+<meta property="og:description" content="Design, train and inspect a real character-level GPT live in your browser: loss curves, samples, attention maps and embeddings."><meta property="og:image" content="https://transformersarch.github.io/assets/og.png"><meta name="twitter:card" content="summary_large_image">
+<meta name="description" content="Design, train and inspect a real character-level GPT live in your browser: loss curves, samples, attention maps and embeddings.">
+<link rel="stylesheet" href="assets/vendor/katex/katex.min.css">
+<script defer src="assets/vendor/katex/katex.min.js"></script>
+<script defer src="assets/vendor/katex/auto-render.min.js"></script>
+<link rel="stylesheet" href="assets/css/style.css">
+<script defer src="assets/js/glossary-data.js"></script>
+<script defer src="assets/js/common.js"></script>
+<script defer src="assets/js/tinygpt.js"></script>
+
+</head>
+<body>
+<header class="hero">
+  <div class="eyebrow">Foundations · hands-on</div>
+  <h1>Train a <span class="grad-text">real GPT</span><br>in your browser, right now</h1>
+  <p class="lead">Everything below is a genuine decoder-only Transformer: token and position embeddings, pre-LayerNorm blocks with multi-head causal self-attention and a GELU MLP, a softmax output, hand-written backpropagation and the AdamW optimizer. It is around 300 lines of plain JavaScript, with no libraries and no server. Its gradients were checked against finite differences. Pick a dataset, design the network, press <b>Train</b> and watch it learn.</p>
+</header>
+
+<div class="layout">
+<aside class="toc"></aside>
+<main class="content">
+
+<section>
+  <span class="section-num">01</span>
+  <h2 id="overview">What you are about to train</h2>
+  <p>Large language models are trained on one objective: <b>predict the next token</b>. Here the tokens are single <b>characters</b>, so the vocabulary is tiny (≈30–70 symbols) and you can watch the whole process in seconds. The model reads a window of up to <i>T</i> characters and, at <i>every</i> position at once, outputs a probability distribution over the next one. Teacher forcing plus the causal mask makes that parallel training possible (see <a href="architecture.html">Architecture</a>).</p>
+  <div class="formula">$$\mathcal{L}(\theta) = -\frac{1}{BT}\sum_{b=1}^{B}\sum_{t=1}^{T} \log p_\theta\big(x^{(b)}_{t+1}\mid x^{(b)}_{\le t}\big)$$</div>
+  <p>The loss is the average surprise in <b>nats</b> (natural-log units). A model that guesses uniformly over <i>V</i> characters scores exactly \(\ln V\). Dividing by \(\ln 2\) gives <b>bits per character</b>; exponentiating gives <b>perplexity</b>, the effective number of characters the model is still "choosing between".</p>
+  <div class="callout idea"><b>Same recipe, different scale.</b> GPT-2 small has 124M parameters, ~50k BPE tokens and trained on ~10B tokens. The model here has ~10–100k parameters and a few thousand characters. The architecture and the training loop are the same; only the numbers differ.</div>
+</section>
+
+<section>
+  <span class="section-num">02</span>
+  <h2 id="build">Build your own Transformer</h2>
+  <p>Choose the shape of the network. The diagram and parameter count update live. Changing the shape needs a re-initialization (<b>↺ New model</b>), because the weights no longer fit.</p>
+  <div class="demo">
+    <span class="demo-title">Architecture designer</span>
+    <div class="controls">
+      <label>width d_model <input type="range" id="tgD" min="16" max="64" step="16" value="32"><output for="tgD"></output></label>
+      <label>layers <input type="range" id="tgL" min="1" max="4" value="2"><output for="tgL"></output></label>
+      <label>heads <input type="range" id="tgH" min="1" max="4" value="4"><output for="tgH"></output></label>
+      <label>context T <input type="range" id="tgCtx" min="16" max="64" step="16" value="32"><output for="tgCtx"></output></label>
+    </div>
+    <div class="two-col" style="align-items:center">
+      <svg id="tgArch" style="width:100%;height:auto;max-height:520px"></svg>
+      <div>
+        <p id="tgParams" class="small"></p>
+        <ul class="small muted">
+          <li><b>Width d</b> is the size of every token's vector. Attention and MLP weights grow as d², so doubling d gives ~4× the parameters and compute.</li>
+          <li><b>Layers</b> stack blocks. Depth enables multi-step computation; an induction head needs <i>at least two</i> layers.</li>
+          <li><b>Heads</b> split d into parallel attention patterns of size d/h. The parameter count does not change, only how attention is factored.</li>
+          <li><b>Context T</b> sets how far back the model can look. Attention cost grows as T².</li>
+        </ul>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <span class="section-num">03</span>
+  <h2 id="train">Train it live</h2>
+  <div class="demo">
+    <span class="demo-title">Live trainer</span>
+    <div class="controls">
+      <span class="btn-group pill-tabs" id="tgCorpus"><button class="btn active" data-v="shakespeare">Shakespeare</button><button class="btn" data-v="names">Names</button><button class="btn" data-v="arith">Arithmetic</button><button class="btn" data-v="pattern">Copy / reverse</button><button class="btn" data-v="custom">Your text</button></span>
+    </div>
+    <p class="caption" id="tgCorpusNote" style="margin-top:0"></p>
+    <div id="tgCustomWrap" style="display:none"><textarea id="tgCustom" rows="5" style="width:100%;background:#070b14;color:#e6ecf7;border:1px solid #22304d;border-radius:8px;padding:.6rem;font-family:var(--mono)" placeholder="Paste text here, then press ↺ New model"></textarea></div>
+    <div class="controls">
+      <button class="btn primary" id="tgRun">▶ Train</button>
+      <button class="btn" id="tgStep">+1 step</button>
+      <button class="btn" id="tgStep10">+25 steps</button>
+      <button class="btn" id="tgInit">↺ New model</button>
+      <label>learning rate <input type="range" id="tgLR" min="0.0005" max="0.02" step="0.0005" value="0.004"><output for="tgLR"></output></label>
+      <label>batch B <input type="range" id="tgB" min="1" max="32" value="8"><output for="tgB"></output></label>
+    </div>
+    <canvas id="tgLoss"></canvas>
+    <div class="legend"><span><i style="background:#22d3ee"></i>train loss (EMA; faint = per step)</span><span><i style="background:#f5a524"></i>validation loss (held-out 10%)</span><span><i style="background:#fb7185"></i>uniform-guess baseline</span></div>
+    <div class="stat-row" id="tgStats"></div>
+    <p class="caption" id="tgNote"></p>
+    <p class="caption small">Compute runs in: <span id="tgMode">…</span></p>
+  </div>
+  <h3 id="reading-curves">How to read the curves</h3>
+  <ol>
+    <li><b>Starts at ≈ ln V.</b> At initialization the output logits are near zero, so the softmax is nearly uniform. A start far above ln V signals a bad initialization; GPT-2 style init (std 0.02, scaled residual projections) avoids it.</li>
+    <li><b>Fast drop to ≈ unigram entropy.</b> First the model learns character <i>frequencies</i>: spaces and 'e' are common, 'z' is rare. For English text that's ~3 nats → ~2.4.</li>
+    <li><b>Slower drop: bigrams, then words.</b> Next come local patterns ("th", "ing", "qu") and then attention starts to matter: copying names, closing quotes, matching line structure.</li>
+    <li><b>The gap.</b> On a 4 KB corpus, train loss keeps falling while validation flattens or rises. That is <b>overfitting</b>: memorizing rather than generalizing. Real LLMs train for ≈1 epoch on trillions of tokens precisely so this never happens.</li>
+  </ol>
+  <div class="callout tip"><b>Try this:</b> set the learning rate to the max and watch the loss spike or plateau. Then set it very low and watch it crawl. The sweet spot for this model is ~3e-3 to 6e-3. Larger models need <i>smaller</i> learning rates (see <a href="advanced.html#mup">μP</a>).</div>
+</section>
+
+<section>
+  <span class="section-num">04</span>
+  <h2 id="sample">Sample from it</h2>
+  <p>Generation is the same forward pass run in a loop: compute next-character probabilities, sample one, append it, repeat. The model samples automatically every 100 steps during training, so you can watch it go from noise to words to (memorized) verse.</p>
+  <div class="demo">
+    <span class="demo-title">Sampler</span>
+    <div class="controls">
+      <label>prompt <input type="text" id="tgPrompt" value="To be" style="width:12rem"></label>
+      <label>temperature <input type="range" id="tgTemp" min="0.1" max="2" step="0.05" value="0.8"><output for="tgTemp"></output></label>
+      <label>length <input type="range" id="tgLen" min="20" max="600" step="20" value="240"><output for="tgLen"></output></label>
+      <button class="btn primary" id="tgGen">Generate</button>
+    </div>
+    <div class="two-col">
+      <div><div class="sample-out" id="tgSample"></div><p class="caption" id="tgSampleStep"></p></div>
+      <div><div class="small muted" style="margin-bottom:.4rem">Next-character distribution after the prompt (top 10)</div><div id="tgProbe"></div></div>
+    </div>
+  </div>
+  <p>Temperature divides the logits before the softmax: \(p_i \propto e^{z_i/\tau}\). Low τ sharpens towards the argmax, which makes text repetitive. High τ flattens towards uniform, which makes it creative and then gibberish. Here you can see the trade-off on a model you trained yourself; the full sampler (top-k, top-p) is on the <a href="architecture.html#sampling">Architecture page</a>.</p>
+</section>
+
+<section>
+  <span class="section-num">05</span>
+  <h2 id="inside">Look inside</h2>
+  <h3 id="attn-maps">Attention maps of your model</h3>
+  <p>Every layer has one T×T attention matrix per head. Row <i>t</i> shows where position <i>t</i> looked when predicting character <i>t+1</i>. The upper triangle is empty because of the causal mask. After training, look for <b>"previous-character" heads</b> (a bright sub-diagonal), heads that attend to the <b>start of the line or word</b>, and, on the copy/reverse task with ≥2 layers, <b>induction-like</b> patterns that look back to the matching position.</p>
+  <div class="demo">
+    <span class="demo-title">Attention heatmaps</span>
+    <div class="controls"><label>text <input type="text" id="tgAttnText" value="To be, or not to be, th" style="width:16rem"></label><button class="btn primary" id="tgShowAttn">Show attention</button></div>
+    <canvas id="tgAttn"></canvas>
+  </div>
+  <h3 id="emb-pca">Character embeddings</h3>
+  <p>The embedding table <code>wte</code> gives each character a learned d-dimensional vector. Projected onto its top-2 principal components, structure emerges from nothing but next-character prediction. Vowels cluster, digits line up, and punctuation and newlines separate. The model was never told what a vowel is.</p>
+  <div class="demo">
+    <span class="demo-title">PCA of wte</span>
+    <div class="controls"><button class="btn primary" id="tgShowEmb">Show embeddings</button><span class="legend"><span><i style="background:#f5a524"></i>vowels</span><span><i style="background:#22d3ee"></i>consonants</span><span><i style="background:#a78bfa"></i>digits</span><span><i style="background:#fb7185"></i>other</span></span></div>
+    <canvas id="tgEmb"></canvas>
+  </div>
+</section>
+
+<section>
+  <span class="section-num">06</span>
+  <h2 id="one-step">Anatomy of one training step</h2>
+  <p>Each press of <b>+1 step</b> runs exactly the following, which is the same loop as in PyTorch's <code>loss.backward(); opt.step()</code>:</p>
+  <div class="card">
+    <ol>
+      <li><b>Sample a batch.</b> Pick B random windows of T+1 characters. The inputs are the first T; the targets are the same text shifted by one.</li>
+      <li><b>Forward pass.</b> \(h_0 = W_{te}[x] + W_{pe}[0..T)\). For each block: \(h \mathrel{+}= \text{Attn}(\text{LN}(h))\), then \(h \mathrel{+}= \text{MLP}(\text{LN}(h))\). Finally \(z = \text{LN}(h)W_{out}\).</li>
+      <li><b>Loss.</b> Softmax cross-entropy against the shifted targets. Its gradient is beautifully simple: \(\partial \mathcal{L}/\partial z = (\text{softmax}(z) - \text{onehot}(y)) / (BT)\).</li>
+      <li><b>Backward pass.</b> The chain rule, layer by layer in reverse. The trickiest parts are the softmax Jacobian in attention, \(\partial s_j = a_j(\partial a_j - \sum_k a_k \partial a_k)\), and LayerNorm's mean and variance terms.</li>
+      <li><b>Gradient clipping.</b> If the global norm \(\lVert g \rVert_2 > 1\), scale every gradient by \(1/\lVert g\rVert\). This prevents occasional exploding updates.</li>
+      <li><b>AdamW update.</b> \(m \leftarrow \beta_1 m + (1-\beta_1)g\), \(v \leftarrow \beta_2 v + (1-\beta_2)g^2\), \(\theta \leftarrow \theta - \eta\big(\hat m/(\sqrt{\hat v}+\epsilon) + \lambda\theta\big)\). Weight decay is decoupled from the adaptive step (the "W" in AdamW).</li>
+      <li><b>Warm-up.</b> The learning rate ramps linearly over the first 30 steps. Adam's second-moment estimate is noisy at first, and big early steps can wreck the init.</li>
+    </ol>
+  </div>
+  <div class="callout"><b>Cost accounting.</b> Training compute ≈ <b>6 × N × tokens</b> FLOPs: 2N for the forward pass and 4N for the backward pass. This is the same rule used to budget frontier runs (see <a href="scaling.html#laws">Scaling</a>). In plain JS this tiny model sustains roughly 0.1–1 GFLOP/s. An H100 does ~10⁶ times more.</div>
+</section>
+
+<section>
+  <span class="section-num">07</span>
+  <h2 id="experiments">Experiments to try</h2>
+  <div class="notes-grid">
+    <div class="note-card tip"><h4><span class="icon o">1</span>Depth vs. width</h4><p>On <b>Copy / reverse</b>, train a 1-layer model and a 2-layer model with similar parameter counts. The 2-layer model can form an <i>induction circuit</i> (previous-token head + match-and-copy head) and solves copying far better.</p></div>
+    <div class="note-card tip"><h4><span class="icon o">2</span>Can it add?</h4><p>On <b>Arithmetic</b>, prompt <code>23+14=</code>. Sums without carries come early; carries come later or never. Characters are written left to right, while carries flow right to left. That is one reason why tokenization of numbers matters so much for LLM maths.</p></div>
+    <div class="note-card tip"><h4><span class="icon o">3</span>Overfit on purpose</h4><p>On Shakespeare, use the largest model and train for 2,000+ steps. Train loss approaches 0.1 while validation loss climbs. Samples at τ=0.2 will recite the soliloquy verbatim: memorization made visible.</p></div>
+    <div class="note-card tip"><h4><span class="icon o">4</span>Names generator</h4><p>On <b>Names</b>, sample at τ=0.6–1.0 with an empty prompt. Many outputs are new, plausible names. This is generalization from a structured distribution, the opposite of experiment 3.</p></div>
+    <div class="note-card tip"><h4><span class="icon o">5</span>One head vs. four</h4><p>Keep d=32 and compare 1 head against 4 heads. Same parameters, but more heads let the model attend to several things at once. Compare their attention maps.</p></div>
+    <div class="note-card tip"><h4><span class="icon o">6</span>Batch size and noise</h4><p>B=1 gives a very noisy (faint) curve; B=32 gives a smooth one, but each step costs 32× more. Gradient noise scale and the critical batch size explain this trade-off (see <a href="scaling.html">Scaling</a>).</p></div>
+  </div>
+</section>
+
+<section class="field-notes">
+  <span class="section-num">08</span>
+  <h2 id="tinygpt-field-notes">Field notes</h2>
+  <div class="notes-grid">
+    <div class="note-card limit"><h4><span class="icon r">⚠</span>Limits of a toy</h4><ul>
+      <li>Character-level models waste capacity spelling words. Real LLMs use BPE so that each token carries ~4 characters of meaning.</li>
+      <li>A few KB of data cannot teach language; at most it teaches the corpus. Chinchilla-optimal data for even this tiny model is ~20 tokens/parameter (≈1M characters).</li>
+      <li>Float32 on the CPU, no batching across cores, no fused kernels. All of these are what PyTorch and GPUs buy you.</li>
+    </ul></div>
+    <div class="note-card tip"><h4><span class="icon o">✦</span>Debugging real training runs</h4><ul>
+      <li><b>Overfit a single batch first.</b> If loss doesn't go to ~0 on one batch, the bug is in the model, not the data.</li>
+      <li><b>Check initial loss ≈ ln V.</b> It is the cheapest sanity check there is.</li>
+      <li><b>Gradient check</b> new layers against finite differences, as was done for this engine.</li>
+      <li>Log the <b>gradient norm</b>. Spikes predict loss spikes.</li>
+    </ul></div>
+    <div class="note-card myth"><h4><span class="icon v">✎</span>Anecdote</h4><p>Andrej Karpathy's <i>char-rnn</i> (2015) and later <i>nanoGPT</i> / <i>minGPT</i> made "train a tiny model on Shakespeare" the field's hello-world. This page is a browser descendant of that tradition. His "Let's build GPT" video walks through the same architecture in PyTorch.</p></div>
+  </div>
+  <div class="quiz" id="q-tinygpt"><script type="application/json">[
+    {"q":"A freshly initialized model over a 65-character vocabulary should have a loss of about…","o":["0","ln 65 ≈ 4.17","65","1/65"],"a":1,"e":"Near-uniform predictions give cross-entropy ln V. Much higher means your init is too large."},
+    {"q":"Train loss keeps falling while validation loss rises. This is…","o":["underfitting","a learning-rate warm-up artifact","overfitting / memorization","a bug in the softmax"],"a":2,"e":"The model is memorizing the training text. Remedies include more data, a smaller model, dropout or weight decay, or early stopping."},
+    {"q":"Changing the number of heads at fixed d_model changes the parameter count by…","o":["nothing (for standard MHA)","×heads","×√heads","it halves it"],"a":0,"e":"Q, K, V and O are d×d regardless of how d is split into heads."},
+    {"q":"Approximately how many FLOPs does one training token cost for a model with N parameters?","o":["N","2N","6N","N²"],"a":2,"e":"2N for the forward pass and ≈4N for the backward pass. The 6N rule underlies compute budgeting."},
+    {"q":"Why can't a 1-layer attention-only model implement an induction head?","o":["It has no softmax","It needs one head to move previous-token info and a later head to match on it: two layers composed","Induction needs an MLP","1-layer models can't attend backwards"],"a":1,"e":"Induction = previous-token head (layer 1) + a head whose keys use that shifted information (layer 2): K-composition."}
+  ]</script></div>
+  <div class="nextprev">
+    <a href="attention.html"><small>Previous</small>← Attention</a>
+    <a class="next" href="generative.html"><small>Next</small>Audio · Image · Video →</a>
+  </div>
+</section>
+
+</main>
+</div>
+</body>
+</html>

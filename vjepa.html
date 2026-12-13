@@ -8,15 +8,15 @@
 <link rel="canonical" href="https://transformersarch.github.io/vjepa.html">
 <meta name="theme-color" content="#070b14">
 <meta property="og:type" content="website"><meta property="og:url" content="https://transformersarch.github.io/vjepa.html"><meta property="og:title" content="V-JEPA in Detail — Transformers, Visually">
-<meta property="og:description" content="Interactive, animated deep dives into Transformers: attention, multimodal generation, fine-tuning, distillation, quantization and V-JEPA."><meta name="twitter:card" content="summary">
+<meta property="og:description" content="Interactive, animated deep dives into Transformers: attention, multimodal generation, fine-tuning, distillation, quantization and V-JEPA."><meta property="og:image" content="https://transformersarch.github.io/assets/og.png"><meta name="twitter:card" content="summary_large_image">
 <meta name="description" content="Interactive, animated deep dives into Transformers: attention, multimodal generation, fine-tuning, distillation, quantization and V-JEPA.">
-<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
-<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
-<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
-<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&family=JetBrains+Mono:wght@400;500;700&display=swap">
+<link rel="stylesheet" href="assets/vendor/katex/katex.min.css">
+<script defer src="assets/vendor/katex/katex.min.js"></script>
+<script defer src="assets/vendor/katex/auto-render.min.js"></script>
 <link rel="stylesheet" href="assets/css/style.css">
-<script defer src="assets/js/capacity.js"></script>
+<script defer src="assets/js/glossary-data.js"></script>
 <script defer src="assets/js/common.js"></script>
+<script defer src="assets/js/capacity.js"></script>
 <script defer src="assets/js/vjepa.js"></script>
 <style>
   #paradigmSvg { width: 100%; height: auto; }
@@ -370,9 +370,10 @@ for video in loader:                                   <span class="muted"># vid
       student's progress, so the curriculum bootstraps itself.</p></details>
   </div>
 
+  <div class="quiz" id="q-vjepa"><script type="application/json">[{"q": "V-JEPA's training target is…", "o": ["masked pixels", "the EMA target encoder's features of the masked regions", "text captions", "optical flow"], "a": 1, "e": "It predicts in representation space, so unpredictable pixel detail need not be modelled."}, {"q": "What prevents representation collapse in V-JEPA?", "o": ["negative pairs", "a stop-gradient plus EMA target encoder (with the masking objective)", "huge batch sizes", "pixel reconstruction"], "a": 1, "e": "The asymmetric student/EMA-teacher set-up avoids the trivial constant solution in practice."}, {"q": "Why use large spacetime 'tube' masks instead of random patches?", "o": ["they are faster", "random masking leaks information through neighbouring frames, making the task trivial", "to save memory only", "they are required by ViTs"], "a": 1, "e": "Videos are highly redundant in time; masks must cover whole regions across frames."}, {"q": "V-JEPA features are evaluated mostly with…", "o": ["full fine-tuning", "frozen-backbone attentive probes", "linear regression on pixels", "FID"], "a": 1, "e": "Frozen evaluation measures the representation itself, not further fine-tuning."}, {"q": "V-JEPA 2-AC adds…", "o": ["a text decoder", "an action-conditioned predictor used for planning robot actions", "a diffusion decoder", "audio"], "a": 1, "e": "It predicts future latent states given actions, and plans by searching for actions whose predicted outcome matches a goal image."}]</script></div>
   <div class="nextprev">
     <a href="training.html"><small>Previous</small>← Fine-tune · Distil · Quantize</a>
-    <a class="next" href="index.html"><small>Back to</small>Home →</a>
+    <a class="next" href="scaling.html"><small>Next</small>Scaling &amp; distributed →</a>
   </div>
 </section>
 

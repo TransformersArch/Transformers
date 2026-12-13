@@ -668,3 +668,28 @@
   T.$$("#s-calc input").forEach(el => el.addEventListener("input", calc));
   calc();
 })();
+
+/* ---------- real tokenizer via js-tiktoken (lazy, from a CDN) ---------- */
+document.addEventListener("DOMContentLoaded", () => {
+  const $ = id => document.getElementById(id); if (!$("tkLoad")) return;
+  const cache = {}; let enc = "cl100k_base", lib = null;
+  const COLS = ["rgba(245,165,36,.28)", "rgba(34,211,238,.25)", "rgba(167,139,250,.3)", "rgba(52,211,153,.25)", "rgba(251,113,133,.25)", "rgba(96,165,250,.28)"];
+  async function get(name) {
+    if (cache[name]) return cache[name];
+    $("tkStats").textContent = `Loading ${name}…`;
+    lib = lib || await import("https://esm.sh/js-tiktoken@1/lite");
+    const ranks = (await import(`https://esm.sh/js-tiktoken@1/ranks/${name}`)).default;
+    return (cache[name] = new lib.Tiktoken(ranks));
+  }
+  async function render() {
+    try {
+      const tk = await get(enc), text = $("tkText").value, ids = tk.encode(text);
+      // decode token by token; multi-byte characters split across tokens show as �
+      $("tkOut").innerHTML = ids.map((id, i) => { const piece = tk.decode([id]); return `<span class="tok" title="id ${id}" style="background:${COLS[i % COLS.length]}">${T.esc(piece).replace(/ /g, "·").replace(/\n/g, "⏎")}<sub style="opacity:.55;font-size:.65em;margin-left:2px">${id}</sub></span>`; }).join("");
+      $("tkStats").innerHTML = `<b>${ids.length}</b> tokens for ${[...text].length} characters (${(([...text].length) / Math.max(1, ids.length)).toFixed(2)} chars/token) with <b>${enc}</b>. "·" marks a space; it usually sticks to the <i>start</i> of the following word.`;
+    } catch (e) { $("tkStats").textContent = "Could not load the tokenizer (offline or CDN blocked): " + e.message; }
+  }
+  T.tabs($("tkEnc"), v => { enc = v; if (Object.keys(cache).length) render(); });
+  $("tkLoad").onclick = render;
+  let t; $("tkText").addEventListener("input", () => { clearTimeout(t); if (Object.keys(cache).length) t = setTimeout(render, 200); });
+});

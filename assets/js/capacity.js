@@ -156,5 +156,6 @@
 
   const MOUNT = { serve, train, kv, gen };
   const boot = () => document.querySelectorAll("[data-cap]").forEach(el => { if (!el.dataset.mounted && MOUNT[el.dataset.cap]) { el.dataset.mounted = 1; MOUNT[el.dataset.cap](el); } });
-  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", boot); else boot();
+  // deferred scripts run while readyState is "interactive", before DOMContentLoaded; wait for common.js (window.T) too
+  if (document.readyState === "loading" || !window.T) document.addEventListener("DOMContentLoaded", boot); else boot();
 })();
