@@ -48,7 +48,7 @@
     const foot = document.createElement("footer");
     foot.className = "footer";
     foot.innerHTML = `<div class="foot-cols">${NAV.map(([g, items]) => `<div><b>${g}</b>${items.map(([h, n]) => `<a href="${h}">${n}</a>`).join("")}</div>`).join("")}</div>
-      <p>Transformers, Visually · an interactive field guide · plain HTML, Canvas &amp; SVG · <a href="https://github.com/TransformersArch/TransformersArch.github.io">source on GitHub</a></p>`;
+      <p>Transformers, Visually · an interactive field guide · plain HTML, Canvas &amp; SVG</p>`;
     document.body.append(foot);
   }
   try { const th = localStorage.getItem("theme"); if (th) document.documentElement.dataset.theme = th; } catch (e) {}
