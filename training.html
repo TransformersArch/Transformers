@@ -1,0 +1,404 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Fine-tuning, Distillation &amp; Quantization — Transformers, Visually</title>
+<link rel="icon" type="image/svg+xml" href="assets/favicon.svg">
+<link rel="canonical" href="https://transformersarch.github.io/training.html">
+<meta name="theme-color" content="#070b14">
+<meta property="og:type" content="website"><meta property="og:url" content="https://transformersarch.github.io/training.html"><meta property="og:title" content="Fine-tuning, Distillation &amp; Quantization — Transformers, Visually">
+<meta property="og:description" content="Interactive, animated deep dives into Transformers: attention, multimodal generation, fine-tuning, distillation, quantization and V-JEPA."><meta name="twitter:card" content="summary">
+<meta name="description" content="Interactive, animated deep dives into Transformers: attention, multimodal generation, fine-tuning, distillation, quantization and V-JEPA.">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&family=JetBrains+Mono:wght@400;500;700&display=swap">
+<link rel="stylesheet" href="assets/css/style.css">
+<script defer src="assets/js/capacity.js"></script>
+<script defer src="assets/js/common.js"></script>
+<script defer src="assets/js/training.js"></script>
+<style>
+  .bits { display: flex; flex-wrap: wrap; gap: 2px; margin: .6rem 0; }
+  .bits span { width: 22px; height: 30px; display: grid; place-items: center; font: 600 .8rem var(--mono); border-radius: 4px; }
+  .bits .s { background: rgba(251,113,133,.7); } .bits .e { background: rgba(34,211,238,.55); } .bits .m { background: rgba(167,139,250,.55); } .bits .i { background: rgba(52,211,153,.55); }
+  .pipeline { display: flex; flex-wrap: wrap; gap: .5rem; align-items: stretch; }
+  .pipeline .stage { flex: 1 1 140px; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: .7rem .8rem; cursor: pointer; transition: all .2s; position: relative; }
+  .pipeline .stage:hover, .pipeline .stage.active { border-color: var(--k); transform: translateY(-3px); box-shadow: 0 8px 30px -10px rgba(34,211,238,.4); }
+  .pipeline .stage b { display: block; font-size: .95rem; }
+  .pipeline .stage small { color: var(--muted); font-size: .76rem; }
+  .sft-tok .tok.mask { opacity: .35; text-decoration: line-through; }
+</style>
+</head>
+<body>
+
+<header class="hero">
+  <div class="eyebrow">Part 4 · Adaptation &amp; compression</div>
+  <h1>Fine-tune it. <span class="grad-text">Distil it. Quantize it.</span></h1>
+  <p class="lead">A pretrained model is a generalist. To make it <b>useful</b> you fine-tune and align it. To make it
+    <b>affordable</b> you distil it into a smaller student and quantize its numbers down to 8, 4 or fewer bits. Here's every major
+    technique, with the maths and a widget that runs it.</p>
+</header>
+
+<div class="layout">
+<aside class="toc"></aside>
+<main class="content">
+
+<section>
+  <span class="section-num">00</span>
+  <h2 id="lifecycle">The model lifecycle</h2>
+  <p>Click a stage:</p>
+  <div class="pipeline" id="pipe"></div>
+  <div class="step-explain" id="pipeInfo" style="margin-top:1rem"></div>
+</section>
+
+<!-- ======================= FULL FT ============================== -->
+<section>
+  <span class="section-num">01</span>
+  <h2 id="full-ft">Full fine-tuning &amp; why it's expensive</h2>
+  <p>Full fine-tuning updates <b>every</b> weight with the same next-token loss, on your data. It's the most expressive option,
+    but memory explodes. With mixed-precision Adam, each parameter needs:</p>
+  $$\underbrace{2}_{\text{bf16 weight}}+\underbrace{2}_{\text{bf16 grad}}+\underbrace{4}_{\text{fp32 master}}+\underbrace{4+4}_{\text{Adam } m, v}=16\ \text{bytes/param}\quad(+\ \text{activations})$$
+  <div class="demo">
+    <span class="demo-title">Training memory calculator</span>
+    <div class="controls">
+      <label>model size (B params) <input type="range" id="ftN" min="0.5" max="70" step="0.5" value="8"><output for="ftN"></output></label>
+      <span class="btn-group pill-tabs" id="ftMethod"><button class="btn" data-v="full">Full FT (Adam)</button><button class="btn" data-v="full8">Full FT (8-bit Adam)</button><button class="btn" data-v="lora">LoRA (bf16 base)</button><button class="btn" data-v="qlora">QLoRA (4-bit base)</button></span>
+    </div>
+    <div class="controls">
+      <label>seq len <input type="number" id="ftSeq" value="4096"></label>
+      <label>micro-batch <input type="number" id="ftB" value="1"></label>
+      <label><input type="checkbox" id="ftCkpt" checked> gradient checkpointing</label>
+    </div>
+    <div id="ftBars"></div>
+    <div class="stat-row" id="ftStats"></div>
+    <p class="caption">Activation memory is a rough estimate (≈ 2·seq·d·L·bytes with checkpointing, much more without). Real numbers depend on the
+      framework, sharding (FSDP/ZeRO splits states across GPUs) and kernels. Use this for orders of magnitude.</p>
+  </div>
+  <div class="callout warn"><b>Catastrophic forgetting</b> Fine-tuning hard on a narrow dataset can erase general skills. Common fixes are a low
+    learning rate (1e-5 to 2e-5), few epochs, mixing in general data, or PEFT, which constrains how far the weights can move.</div>
+</section>
+
+<!-- ======================= PEFT / LoRA ============================== -->
+<section>
+  <span class="section-num">02</span>
+  <h2 id="lora">LoRA: low-rank adaptation</h2>
+  <p><b>Hypothesis</b> (Hu et al., 2021): the <i>change</i> a fine-tune makes to a weight matrix has low "intrinsic rank". So freeze
+    $W_0\in\mathbb{R}^{d\times k}$ and learn only a rank-$r$ update:</p>
+  $$h = W_0x + \Delta W x = W_0x + \frac{\alpha}{r}\,B A x,\qquad B\in\mathbb{R}^{d\times r},\;A\in\mathbb{R}^{r\times k},\;r\ll\min(d,k)$$
+  <p>$A$ starts random and $B$ starts at <b>zero</b>, so $\Delta W=0$ at step 0 and training begins exactly at the pretrained model.
+    After training, $BA$ can be <b>merged</b> into $W_0$, so inference has zero extra latency. Or many LoRAs can be hot-swapped on one base model.</p>
+  <div class="demo">
+    <span class="demo-title">ΔW = B·A</span>
+    <div class="controls">
+      <label>rank r <input type="range" id="loraR" min="1" max="16" value="4"><output for="loraR"></output></label>
+      <label>d = k <input type="range" id="loraD" min="512" max="16384" step="512" value="4096"><output for="loraD"></output></label>
+    </div>
+    <canvas id="loraCanvas" height="300"></canvas>
+    <div class="stat-row" id="loraStats"></div>
+  </div>
+  <h3 id="low-rank">Is a low rank really enough? Try it.</h3>
+  <p>Below, a 32×32 "update" matrix is approximated by its best rank-$r$ approximation (truncated SVD, computed live). Real
+    fine-tuning updates have fast-decaying singular values like this, which is why $r$ = 8–64 usually suffices.</p>
+  <div class="demo">
+    <span class="demo-title">Truncated SVD</span>
+    <div class="controls"><label>rank r <input type="range" id="svdR" min="1" max="32" value="3"><output for="svdR"></output></label>
+      <span class="btn-group pill-tabs" id="svdPick"><button class="btn" data-v="struct">structured update</button><button class="btn" data-v="noise">random (full-rank) matrix</button></span></div>
+    <canvas id="svdCanvas" height="260"></canvas>
+    <p class="caption" id="svdNote"></p>
+  </div>
+
+  <h3 id="peft-family">The PEFT family</h3>
+  <div class="table-wrap"><table class="data">
+    <tr><th>Method</th><th>What's trained</th><th>Trainable %</th><th>Notes</th></tr>
+    <tr><td><b>LoRA</b></td><td>Low-rank $BA$ on attention/MLP projections</td><td>0.1–1%</td><td>Default choice. Mergeable, no latency cost.</td></tr>
+    <tr><td><b>QLoRA</b></td><td>LoRA on top of a 4-bit NF4 frozen base</td><td>0.1–1%</td><td>Fine-tune a 65B model on one 48 GB GPU (Dettmers et al., 2023).</td></tr>
+    <tr><td><b>DoRA</b></td><td>Split $W$ into magnitude $m$ and direction $V/\|V\|$; LoRA on the direction</td><td>~LoRA</td><td>Often closer to full-FT quality at the same rank.</td></tr>
+    <tr><td>Adapters</td><td>Small bottleneck MLPs inserted after sub-layers</td><td>1–5%</td><td>The original PEFT (Houlsby 2019). Adds latency.</td></tr>
+    <tr><td>Prefix / prompt tuning</td><td>Learned "virtual token" vectors prepended to K/V or the input</td><td>&lt;0.1%</td><td>Very cheap. Weaker on small models.</td></tr>
+    <tr><td>(IA)³</td><td>Learned vectors that rescale K, V and FFN activations</td><td>~0.01%</td><td>Tiny. Good for few-shot.</td></tr>
+  </table></div>
+
+  <h3 id="qlora">QLoRA's three tricks</h3>
+  <div class="grid3">
+    <div class="card"><h4>NF4 data type</h4><p class="small">Weights are roughly normal, so the 16 levels of 4-bit <b>NormalFloat</b> sit at
+      quantiles of $\mathcal N(0,1)$ and each level is used equally often. That's information-theoretically better than uniform INT4 (see the widget below).</p></div>
+    <div class="card"><h4>Double quantization</h4><p class="small">Each 64-weight block has an fp32 scale (0.5 bits/param of overhead).
+      Quantizing those scales to 8 bits saves ~0.37 bits/param.</p></div>
+    <div class="card"><h4>Paged optimizers</h4><p class="small">Optimizer states use unified memory and get paged to CPU RAM on memory spikes, which avoids
+      out-of-memory crashes on long sequences.</p></div>
+  </div>
+  <div class="demo">
+    <span class="demo-title">NF4 vs uniform INT4 levels</span>
+    <canvas id="nf4Canvas" height="220"></canvas>
+    <p class="caption" id="nf4Note"></p>
+  </div>
+</section>
+
+<!-- ======================= ALIGNMENT ============================== -->
+<section>
+  <span class="section-num">03</span>
+  <h2 id="alignment">Instruction tuning &amp; preference alignment</h2>
+  <h3 id="sft">Supervised fine-tuning (SFT)</h3>
+  <p>Train on (prompt, ideal response) pairs formatted with a chat template. The loss is next-token cross-entropy <b>only on the
+    response tokens</b>, and prompt tokens are masked out with label <code>-100</code>:</p>
+  <div class="demo">
+    <span class="demo-title">Loss masking</span>
+    <div class="tokens sft-tok" id="sftTok"></div>
+    <p class="caption">Struck-out tokens are context only, with no loss. Highlighted tokens contribute $-\log p(\text{token})$. Without masking, the model also learns to generate user turns.</p>
+  </div>
+
+  <h3 id="rlhf">RLHF: reward model + PPO</h3>
+  <p>Humans compare two responses. A <b>reward model</b> $r_\phi$ is trained with the Bradley–Terry objective
+    $\mathcal L=-\log\sigma(r_\phi(x,y_w)-r_\phi(x,y_l))$. The policy then maximizes reward with PPO while a <b>KL penalty</b> keeps it close to
+    the SFT model, so it can't "reward-hack" into gibberish:</p>
+  $$\max_\theta\;\mathbb E_{y\sim\pi_\theta}\big[r_\phi(x,y)\big]-\beta\,\mathrm{KL}\big(\pi_\theta(\cdot|x)\,\|\,\pi_\text{ref}(\cdot|x)\big)$$
+
+  <h3 id="dpo">DPO: skip the reward model</h3>
+  <p>Rafailov et al. (2023) showed that the KL-regularized RLHF objective has a closed-form optimal policy. That lets you optimize preferences
+    <b>directly</b> with a classification-style loss. The model is its own implicit reward, $\hat r=\beta\log\frac{\pi_\theta}{\pi_\text{ref}}$:</p>
+  $$\mathcal L_\text{DPO}=-\log\sigma\Big(\beta\Big[\log\frac{\pi_\theta(y_w|x)}{\pi_\text{ref}(y_w|x)}-\log\frac{\pi_\theta(y_l|x)}{\pi_\text{ref}(y_l|x)}\Big]\Big)$$
+  <div class="demo">
+    <span class="demo-title">DPO loss explorer</span>
+    <div class="controls">
+      <label>log-ratio chosen $\log\frac{\pi_\theta(y_w)}{\pi_\text{ref}(y_w)}$ <input type="range" id="dpoW" min="-3" max="3" step="0.1" value="0.2"><output for="dpoW"></output></label>
+      <label>log-ratio rejected <input type="range" id="dpoL" min="-3" max="3" step="0.1" value="0.1"><output for="dpoL"></output></label>
+      <label>β <input type="range" id="dpoB" min="0.05" max="1" step="0.05" value="0.1"><output for="dpoB"></output></label>
+    </div>
+    <canvas id="dpoCanvas" height="200"></canvas>
+    <div class="formula" id="dpoMath"></div>
+  </div>
+
+  <h3 id="grpo">GRPO &amp; RL with verifiable rewards</h3>
+  <p>For maths and code, rewards can be <b>checked</b> automatically (is the answer correct? do the tests pass?). GRPO (DeepSeekMath, 2024; used for
+    DeepSeek-R1) drops PPO's value network. It samples a <b>group</b> of $G$ answers per prompt and uses each one's reward relative to the group as the advantage:</p>
+  $$\hat A_i=\frac{r_i-\operatorname{mean}(r_1..r_G)}{\operatorname{std}(r_1..r_G)}$$
+  <div class="demo">
+    <span class="demo-title">Group-relative advantages</span>
+    <div class="controls"><button class="btn primary" id="grpoS">🎲 Sample a group of 8</button><label>p(correct) <input type="range" id="grpoP" min="0.05" max="0.95" step="0.05" value="0.4"><output for="grpoP"></output></label></div>
+    <div id="grpoBars"></div>
+    <p class="caption">Correct answers (reward 1) get positive advantages and their tokens are reinforced. Wrong ones are pushed down. If every sample
+      gets the same reward, all advantages are 0 and there's no signal, so prompt difficulty matters.</p>
+  </div>
+</section>
+
+<!-- ======================= DISTILLATION ============================== -->
+<section>
+  <span class="section-num">04</span>
+  <h2 id="distillation">Knowledge distillation</h2>
+  <p>A large <b>teacher</b> trains a small <b>student</b>. The key insight (Hinton et al., 2015) is that the teacher's <i>full
+    probability distribution</i> carries far more information than the one-hot label. If the teacher says "cat 0.85, lynx 0.10, dog 0.04, car 0.0001",
+    it's telling the student that cats look like lynxes and not like cars. This is the <b>dark knowledge</b>.</p>
+  $$\mathcal L = (1-\lambda)\,\underbrace{\text{CE}(y, p_s)}_{\text{hard label}} + \lambda\,T^2\,\underbrace{\mathrm{KL}\big(p_t^{(T)}\,\|\,p_s^{(T)}\big)}_{\text{soft targets}},\qquad p^{(T)}=\operatorname{softmax}(z/T)$$
+  <p>The temperature $T>1$ softens both distributions and reveals the small probabilities. The $T^2$ factor keeps gradient magnitudes comparable as $T$ changes.</p>
+  <div class="demo">
+    <span class="demo-title">Soft targets &amp; temperature</span>
+    <div class="controls"><label>temperature T <input type="range" id="kdT" min="0.5" max="10" step="0.5" value="1"><output for="kdT"></output></label>
+      <button class="btn primary" id="kdTrain">▶ Train student</button><button class="btn" id="kdReset">Reset</button>
+      <span class="btn-group pill-tabs" id="kdMode"><button class="btn" data-v="soft">soft targets (KD)</button><button class="btn" data-v="hard">hard label only</button></span></div>
+    <div class="two-col"><div><h4>Teacher p<sub>t</sub><sup>(T)</sup></h4><div id="kdTeach"></div></div><div><h4>Student p<sub>s</sub><sup>(T)</sup></h4><div id="kdStud"></div></div></div>
+    <canvas id="kdLoss" height="120" style="margin-top:.8rem"></canvas>
+  </div>
+
+  <h3 id="kl-direction">Forward vs reverse KL: mode-covering vs mode-seeking</h3>
+  <p>The KL divergence isn't symmetric, and which direction you minimize changes what the student learns. Here a single-Gaussian student is fitted to a bimodal teacher by numerically minimizing each objective:</p>
+  <div class="demo">
+    <span class="demo-title">KL direction</span>
+    <div class="controls"><label>mode separation <input type="range" id="klSep" min="0" max="6" step="0.25" value="4"><output for="klSep"></output></label>
+      <label>weight of left mode <input type="range" id="klW" min="0.1" max="0.9" step="0.05" value="0.5"><output for="klW"></output></label></div>
+    <canvas id="klCanvas" height="240"></canvas>
+    <p class="caption"><span class="k">Forward KL(p‖q)</span> (standard KD) penalizes q for missing mass where p has it, so the student <b>covers both modes</b>
+      and puts mass in the gap between them. <span class="q">Reverse KL(q‖p)</span> (MiniLLM, on-policy distillation) penalizes q for putting mass where p has none, so it <b>locks onto one mode</b>.
+      For generative LMs, reverse KL avoids the student producing "in-between" nonsense.</p>
+  </div>
+
+  <h3 id="kd-types">Flavours of LLM distillation</h3>
+  <div class="table-wrap"><table class="data">
+    <tr><th>Type</th><th>Signal</th><th>Example</th></tr>
+    <tr><td>Logit / response-based</td><td>Teacher token distributions at each position</td><td>DistilBERT (−40% size, ~97% of BERT's GLUE score); Gemma 2 small models trained on teacher logits</td></tr>
+    <tr><td>Feature / hidden-state</td><td>Match intermediate representations or attention maps (with a projection)</td><td>TinyBERT, MiniLM</td></tr>
+    <tr><td>Sequence-level (synthetic data)</td><td>Fine-tune the student on teacher-generated text</td><td>Alpaca/Vicuna-style SFT; DeepSeek-R1-Distill models trained on ~800k R1 reasoning traces</td></tr>
+    <tr><td>On-policy (GKD)</td><td>The student generates, the teacher scores each token (reverse KL)</td><td>Fixes train/test mismatch (exposure bias)</td></tr>
+    <tr><td>Pruning + distillation</td><td>Prune width/depth, then distil to recover</td><td>NVIDIA Minitron (e.g. 15B → 8B → 4B)</td></tr>
+  </table></div>
+</section>
+
+<!-- ======================= QUANTIZATION ============================== -->
+<section>
+  <span class="section-num">05</span>
+  <h2 id="quantization">Quantization</h2>
+  <p>Quantization stores weights (and optionally activations and the KV cache) in fewer bits. Fewer bytes per weight means less memory, and
+    since LLM decoding is <b>memory-bandwidth bound</b>, it also means faster generation: a 4-bit model streams 4× fewer bytes per token than bf16.</p>
+
+  <h3 id="formats">Number formats, bit by bit</h3>
+  <div class="demo">
+    <span class="demo-title">Bit layout inspector</span>
+    <div class="controls">
+      <label>value <input type="number" id="fmtV" value="3.14159" step="0.01" style="width:9em"></label>
+      <span class="btn-group pill-tabs" id="fmtPick">
+        <button class="btn" data-v="fp32">FP32</button><button class="btn" data-v="fp16">FP16</button><button class="btn" data-v="bf16">BF16</button>
+        <button class="btn" data-v="e4m3">FP8 E4M3</button><button class="btn" data-v="e5m2">FP8 E5M2</button><button class="btn" data-v="int8">INT8 (scale 0.05)</button><button class="btn" data-v="int4">INT4 (scale 0.5)</button>
+      </span>
+    </div>
+    <div class="bits" id="fmtBits"></div>
+    <div class="legend"><span><i style="background:rgba(251,113,133,.7)"></i>sign</span><span><i style="background:rgba(34,211,238,.55)"></i>exponent (range)</span><span><i style="background:rgba(167,139,250,.55)"></i>mantissa (precision)</span><span><i style="background:rgba(52,211,153,.55)"></i>integer</span></div>
+    <div class="stat-row" id="fmtStats"></div>
+  </div>
+  <div class="table-wrap"><table class="data">
+    <tr><th>Format</th><th>Bits (S/E/M)</th><th>Max</th><th>Typical use</th></tr>
+    <tr><td>FP32</td><td>1/8/23</td><td>3.4e38</td><td>Master weights, optimizer states</td></tr>
+    <tr><td>BF16</td><td>1/8/7</td><td>3.4e38</td><td>Training &amp; inference default. Same range as FP32, less precision.</td></tr>
+    <tr><td>FP16</td><td>1/5/10</td><td>65 504</td><td>Inference. Training needs loss scaling.</td></tr>
+    <tr><td>FP8 E4M3 / E5M2</td><td>1/4/3, 1/5/2</td><td>448 / 57 344</td><td>H100/B200 training &amp; inference (E4M3 forward, E5M2 gradients)</td></tr>
+    <tr><td>INT8</td><td>8-bit integer + scale</td><td>127·s</td><td>W8A8 inference (SmoothQuant, LLM.int8())</td></tr>
+    <tr><td>INT4 / NF4 / FP4</td><td>4 bits + group scale</td><td>7·s</td><td>Weight-only (GPTQ, AWQ, QLoRA), MXFP4/NVFP4 on new GPUs</td></tr>
+  </table></div>
+
+  <h3 id="affine">The core formula</h3>
+  $$s=\frac{\max|w|}{2^{b-1}-1},\qquad q=\operatorname{clamp}\Big(\operatorname{round}\big(\tfrac{w}{s}\big),-2^{b-1},2^{b-1}-1\Big),\qquad \hat w=s\cdot q\qquad\text{(symmetric)}$$
+  $$s=\frac{\max w-\min w}{2^b-1},\quad z=\operatorname{round}\Big(-\frac{\min w}{s}\Big),\quad q=\operatorname{round}\big(\tfrac{w}{s}\big)+z,\quad \hat w=s(q-z)\qquad\text{(asymmetric)}$$
+  <div class="demo">
+    <span class="demo-title">Quantize a weight tensor</span>
+    <div class="controls">
+      <label>bits <input type="range" id="qB" min="2" max="8" value="4"><output for="qB"></output></label>
+      <span class="btn-group pill-tabs" id="qGran"><button class="btn" data-v="tensor">per-tensor</button><button class="btn" data-v="group">per-group (32)</button></span>
+      <span class="btn-group pill-tabs" id="qSym"><button class="btn" data-v="sym">symmetric</button><button class="btn" data-v="asym">asymmetric</button></span>
+      <label><input type="checkbox" id="qOut" checked> include outlier weights</label>
+    </div>
+    <canvas id="qCanvas" height="260"></canvas>
+    <div class="stat-row" id="qStats"></div>
+    <p class="caption">One outlier stretches the per-tensor scale, so most normal weights collapse onto a few levels. Per-group scales (one per 32–128 weights)
+      contain the damage, which is why every practical 4-bit scheme is group-wise.</p>
+  </div>
+
+  <h3 id="outliers">The activation-outlier problem &amp; SmoothQuant</h3>
+  <p>Beyond ~6.7B parameters, LLMs develop a few <b>activation channels with huge magnitudes</b> (up to 100× the others) (Dettmers et al., 2022).
+    Weights are easy to quantize and activations are not. <b>LLM.int8()</b> keeps outlier channels in fp16. <b>SmoothQuant</b> (Xiao et al., 2022) migrates the difficulty from activations to weights with a
+    mathematically equivalent per-channel rescaling:</p>
+  $$Y = XW = \big(X\operatorname{diag}(s)^{-1}\big)\big(\operatorname{diag}(s)W\big),\qquad s_j=\frac{\max|X_j|^\alpha}{\max|W_j|^{1-\alpha}}$$
+  <div class="demo">
+    <span class="demo-title">SmoothQuant migration strength α</span>
+    <div class="controls"><label>α <input type="range" id="sqA" min="0" max="1" step="0.05" value="0"><output for="sqA"></output></label></div>
+    <canvas id="sqCanvas" height="230"></canvas>
+    <p class="caption">Per-channel max |X| (activations, top) and max |W| (weights, bottom). α = 0 leaves the outliers in X. α ≈ 0.5 balances both so that
+      both are INT8-friendly. α = 1 dumps everything onto the weights.</p>
+  </div>
+
+  <h3 id="gptq">GPTQ: quantize with error compensation</h3>
+  <p>Round-to-nearest (RTN) quantizes each weight independently. GPTQ (Frantar et al., 2022), based on Optimal Brain Quantization, quantizes weights <b>one column at a time</b>
+    and, after each one, <b>updates the not-yet-quantized weights</b> to cancel the error it introduced. It uses the inverse Hessian $H^{-1}$, with $H=2X^\top X$ from a few hundred
+    calibration samples:</p>
+  $$\delta_F = -\frac{w_q-\operatorname{quant}(w_q)}{[H_F^{-1}]_{qq}}\,(H_F^{-1})_{:,q}\qquad\text{objective: }\min_{\hat W}\|WX-\hat WX\|_2^2$$
+  <div class="demo">
+    <span class="demo-title">RTN vs GPTQ on a real (small) layer</span>
+    <div class="controls"><label>bits <input type="range" id="gqB" min="2" max="6" value="3"><output for="gqB"></output></label>
+      <button class="btn" id="gqSeed">🎲 new layer</button></div>
+    <canvas id="gqCanvas" height="220"></canvas>
+    <div class="stat-row" id="gqStats"></div>
+    <p class="caption">One 24-input neuron with correlated calibration inputs. Bars show each weight's change (ŵ − w). GPTQ deliberately moves later weights to cancel
+      earlier rounding errors, so individual weights change <i>more</i> while the <b>layer output error</b> gets much smaller.</p>
+  </div>
+
+  <div class="grid2">
+    <div class="card"><h4>AWQ (activation-aware)</h4><p class="small">About 1% of weight channels matter most: the ones that see large activations.
+      AWQ scales those channels <i>up</i> before quantizing (and the activations down) to protect them, with no backprop and no reordering.</p></div>
+    <div class="card"><h4>PTQ vs QAT</h4><p class="small"><b>Post-training quantization</b> (GPTQ, AWQ, SmoothQuant) needs only calibration data and minutes.
+      <b>Quantization-aware training</b> simulates quantization in the forward pass and passes gradients through <code>round()</code> with the
+      <b>straight-through estimator</b>. It's better at ≤4 bits but needs training.</p></div>
+    <div class="card"><h4>KV cache quantization</h4><p class="small">For long contexts the KV cache is bigger than the weights. FP8/INT8 (even 4-bit)
+      KV caches double the number of concurrent requests.</p></div>
+    <div class="card"><h4>Formats in the wild</h4><p class="small">GGUF (llama.cpp: Q4_K_M, Q5_K…), GPTQ/AWQ checkpoints (vLLM, TGI), bitsandbytes
+      (NF4/INT8), and FP8 / MXFP4 / NVFP4 on recent NVIDIA hardware.</p></div>
+  </div>
+
+  <h3 id="choose">Which technique when?</h3>
+  <div class="table-wrap"><table class="data">
+    <tr><th>Goal</th><th>Reach for</th></tr>
+    <tr><td>Teach a style, format or domain on 1 GPU</td><td>LoRA / QLoRA, r = 16–64 on all linear layers</td></tr>
+    <tr><td>Make a model follow instructions</td><td>SFT on chat data, then DPO on preference pairs</td></tr>
+    <tr><td>Improve verifiable reasoning (maths, code)</td><td>RL with verifiable rewards (GRPO/PPO)</td></tr>
+    <tr><td>Get a much smaller model with similar quality</td><td>Distillation (logit or synthetic-data), optionally after pruning</td></tr>
+    <tr><td>Run a big model on less memory, quickly</td><td>4-bit weight-only PTQ (AWQ/GPTQ); FP8 if the hardware supports it</td></tr>
+    <tr><td>Serve many users with long contexts</td><td>FP8 KV cache + GQA model + vLLM PagedAttention</td></tr>
+  </table></div>
+
+
+</section>
+<section>
+  <span class="section-num">06</span>
+  <h2 id="capacity">Capacity planning: will it fit, how fast, how much?</h2>
+  <p>Before renting GPUs, do the arithmetic. Two planners cover the questions that come up most: <b>serving</b> ("how many GPUs, how many users,
+    how many tokens per second?") and <b>training</b> ("how long and how expensive?"). Both use first-principles formulas, so treat their outputs as
+    order-of-magnitude guides, not quotes.</p>
+  <h3 id="cap-serve">Serving planner</h3>
+  <p>Memory = weights + KV cache (per request × concurrency) + runtime overhead. Speed: each decode step must read all the weights plus every active KV cache
+    from GPU memory, so <b>time per step ≈ bytes read / bandwidth</b> until the batch is big enough to become compute-bound ($2N$ FLOPs per token per user).</p>
+  <div class="demo"><span class="demo-title">GPU serving planner</span><div data-cap="serve"></div>
+    <p class="caption">Assumes ~70% achievable bandwidth and ~45% MFU, averages KV caches at half-full, and ignores MoE sparsity, speculative decoding and communication overhead.</p></div>
+  <h3 id="cap-train">Training-compute planner</h3>
+  <p>Training compute is $C \approx 6ND$ FLOPs (2 for the forward pass, 4 for the backward). The <b>Chinchilla</b> study (Hoffmann et al., 2022) found that for a fixed budget the
+    loss-optimal choice is about <b>20 tokens per parameter</b>. Modern open models deliberately train far longer, because inference cost depends only on $N$.</p>
+  <div class="demo"><span class="demo-title">Training compute &amp; cost planner</span><div data-cap="train"></div>
+    <p class="caption">MFU (model FLOPs utilization) of 35–50% is typical for well-tuned large runs. Prices vary widely by provider and commitment, so plug in your own.</p></div>
+  <div class="grid3">
+    <div class="card"><h4>Fine-tuning budget</h4><p class="small">LoRA SFT on 10k examples × 1k tokens = 10M tokens. For an 8B model that's $6\cdot8\text{e}9\cdot1\text{e}7\approx5\text{e}17$ FLOPs, about
+      <b>half an hour on one H100</b>. Fine-tuning is cheap; data curation is the real cost.</p></div>
+    <div class="card"><h4>Quantization budget</h4><p class="small">GPTQ/AWQ on a 70B model: 128–512 calibration samples, roughly an hour on one or two GPUs. Always re-run your <i>task</i> evaluation afterwards, not just perplexity.</p></div>
+    <div class="card"><h4>Distillation budget</h4><p class="small">Generating 1M teacher responses × 1k tokens = 1B tokens of <i>inference</i> from the teacher. That is often the dominant cost, so
+      plan it with the serving planner (high batch size, maximum throughput).</p></div>
+  </div>
+</section>
+<section class="field-notes">
+  <span class="section-num">07</span>
+  <h2 id="train-field-notes">Field notes: limits, tricks &amp; stories</h2>
+  <div class="notes-grid">
+    <div class="note-card limit"><h4><span class="icon r">⚠</span>Limitations &amp; failure modes</h4><ul>
+      <li><b>LoRA learns less and forgets less</b> (Biderman et al., 2024). It matches full fine-tuning for style and format, but often lags on large domain shifts (new programming languages, heavy maths) and continued pre-training.</li>
+      <li><b>SFT teaches format more than knowledge.</b> Fine-tuning on facts the base model never saw can <i>increase</i> hallucination: the model learns to answer confidently regardless.</li>
+      <li><b>DPO pitfalls:</b> over-optimization, a drift towards longer answers (length exploitation), and a falling likelihood of <i>both</i> chosen and rejected responses. It needs good SFT first and a sensible β.</li>
+      <li><b>Reward hacking</b> in RLHF/RL: models exploit reward-model blind spots (sycophancy, verbosity, test-case special-casing in code).</li>
+      <li><b>Distillation ceilings:</b> a student rarely beats its teacher, and many model licences restrict using outputs to train competing models. Check the terms.</li>
+      <li><b>Quantization:</b> below 4 bits quality drops steeply. Long-context, multilingual and reasoning tasks degrade first. Speed-ups need matching kernels (INT4 weights with no fast kernel can be <i>slower</i>).</li>
+    </ul></div>
+    <div class="note-card tip"><h4><span class="icon o">✦</span>Tips &amp; tricks</h4><ul>
+      <li><b>LoRA defaults:</b> r = 16–64, α = r to 2r (or rsLoRA scaling), target <i>all</i> linear layers, lr 1e-4 to 2e-4 (about 10× the full-FT lr), 1–3 epochs.</li>
+      <li><b>Use the exact chat template</b> of the base or instruct model, and train on completions only. Template mismatch is the most common silent bug.</li>
+      <li><b>Quality over quantity:</b> LIMA (2023) showed that 1 000 carefully curated examples can produce a strong chat model. Deduplicate, filter and diversify.</li>
+      <li><b>DPO:</b> β ≈ 0.1, a low lr (5e-7 to 5e-6), and monitor the reward margin <i>and</i> the chosen-response log-prob. Mix in some SFT loss if likelihoods collapse.</li>
+      <li><b>Distillation:</b> sample several teacher outputs per prompt and keep the verified-correct ones (rejection sampling). For logit KD, top-k teacher logits (k ≈ 20–100) save storage with little loss.</li>
+      <li><b>Quantization:</b> start with 4-bit AWQ or GPTQ, group size 128. Keep embeddings and the LM head in higher precision. Calibrate on data that resembles your traffic.</li>
+      <li>Always evaluate <b>before and after</b> each step on a held-out set that reflects the real use case.</li>
+    </ul></div>
+    <div class="note-card myth"><h4><span class="icon v">?</span>Common misconceptions</h4><ul>
+      <li>"Fine-tuning is how you add knowledge." Usually <b>retrieval (RAG)</b> is better for facts. Fine-tune for behaviour, format and skills.</li>
+      <li>"4-bit = 4× faster." Decode can approach ~3–4× fewer bytes, but prefill is compute-bound and gains less without low-precision matmul kernels.</li>
+      <li>"Bigger LoRA rank is always better." Beyond ~64 the returns are usually small, and the risk of overfitting small datasets grows.</li>
+      <li>"Distillation needs the teacher's weights." Sequence-level distillation needs only its <i>outputs</i>.</li>
+    </ul></div>
+  </div>
+  <h3 id="train-anecdotes">Anecdotes</h3>
+  <div class="anecdotes">
+    <div class="anecdote"><span class="year">2015</span><h5>"Dark knowledge"</h5>Geoffrey Hinton used the phrase for the information hidden in a model's small probabilities. The distillation paper (Hinton, Vinyals &amp; Dean) was
+      famously rejected from NeurIPS 2014 before becoming one of the most cited ideas in model compression.</div>
+    <div class="anecdote"><span class="year">2023</span><h5>Alpaca: an instruction model for under $600</h5>Stanford fine-tuned LLaMA-7B on 52k instructions generated by OpenAI's text-davinci-003, reporting a total cost of under $600.
+      It kicked off the wave of cheap open "distilled" chat models.</div>
+    <div class="anecdote"><span class="year">2023</span><h5>A 65B fine-tune on a single GPU</h5>The QLoRA paper's Guanaco models were trained on a single 48 GB GPU in about a day, and the authors reported them reaching ~99% of ChatGPT's score on the
+      Vicuna benchmark. That made big-model fine-tuning accessible to individuals.</div>
+    <div class="anecdote"><span class="year">2022</span><h5>The 6.7B-parameter cliff</h5>Tim Dettmers found that INT8 quantization worked fine for small models, then fell apart around 6.7B parameters. The cause was emergent outlier features
+      in a handful of hidden dimensions. LLM.int8() handled them separately in FP16.</div>
+    <div class="anecdote"><span class="year">2025</span><h5>The "aha moment"</h5>The DeepSeek-R1 paper showed a transcript where the RL-trained model, mid-solution, wrote something like "Wait, wait. That's an aha moment…" and re-checked its work.
+      Self-verification emerged from pure reward-driven RL, with no examples of it.</div>
+    <div class="anecdote"><span class="year">2019</span><h5>DistilBERT: smaller, faster, nearly as good</h5>Hugging Face's DistilBERT kept ~97% of BERT's language-understanding performance with 40% fewer parameters and ~60% faster inference.
+      It was an early proof that distillation works for Transformers.</div>
+  </div>
+
+  <div class="nextprev">
+    <a href="generative.html"><small>Previous</small>← Audio · Image · Video</a>
+    <a class="next" href="vjepa.html"><small>Next</small>V-JEPA →</a>
+  </div>
+</section>
+
+</main>
+</div>
+</body>
+</html>

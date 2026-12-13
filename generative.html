@@ -1,0 +1,452 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Audio, Image &amp; Video Generation + vLLM — Transformers, Visually</title>
+<link rel="icon" type="image/svg+xml" href="assets/favicon.svg">
+<link rel="canonical" href="https://transformersarch.github.io/generative.html">
+<meta name="theme-color" content="#070b14">
+<meta property="og:type" content="website"><meta property="og:url" content="https://transformersarch.github.io/generative.html"><meta property="og:title" content="Audio, Image &amp; Video Generation + vLLM — Transformers, Visually">
+<meta property="og:description" content="Interactive, animated deep dives into Transformers: attention, multimodal generation, fine-tuning, distillation, quantization and V-JEPA."><meta name="twitter:card" content="summary">
+<meta name="description" content="Interactive, animated deep dives into Transformers: attention, multimodal generation, fine-tuning, distillation, quantization and V-JEPA.">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&family=JetBrains+Mono:wght@400;500;700&display=swap">
+<link rel="stylesheet" href="assets/css/style.css">
+<script defer src="assets/js/capacity.js"></script>
+<script defer src="assets/js/common.js"></script>
+<script defer src="assets/js/generative.js"></script>
+</head>
+<body>
+
+<header class="hero">
+  <div class="eyebrow">Part 3 · Multimodal generation &amp; serving</div>
+  <h1>Pixels, sound &amp; motion are <span class="grad-text">just more tokens</span></h1>
+  <p class="lead">The Transformer doesn't care what its tokens mean. Turn an image into patches, audio into codec codes or
+    spectrogram frames, and video into spacetime cubes, and the same attention machinery can understand them and
+    generate them. This page shows how, and how engines like <b>vLLM</b> serve these models at scale.</p>
+</header>
+
+<div class="layout">
+<aside class="toc"></aside>
+<main class="content">
+
+<section>
+  <span class="section-num">00</span>
+  <h2 id="tokens-everywhere">One architecture, many tokenizers</h2>
+  <div class="table-wrap"><table class="data">
+    <tr><th>Modality</th><th>"Tokenizer"</th><th>Typical token rate</th><th>Generation paradigm</th></tr>
+    <tr><td>Text</td><td>BPE sub-words</td><td>~1.3 tokens/word</td><td>Autoregressive</td></tr>
+    <tr><td>Image (understanding)</td><td>Linear patch embedding (ViT)</td><td>196–2 880 per image</td><td>—</td></tr>
+    <tr><td>Image (generation)</td><td>VAE latent patches / VQ codes</td><td>256–4 096 per image</td><td>Diffusion / flow / AR</td></tr>
+    <tr><td>Audio (understanding)</td><td>Log-mel frames + conv stem</td><td>50 / s (Whisper)</td><td>—</td></tr>
+    <tr><td>Audio (generation)</td><td>Neural codec (RVQ) codes</td><td>~12–75 frames/s × K codebooks</td><td>AR codec LM / diffusion</td></tr>
+    <tr><td>Video</td><td>3D VAE + spacetime patches</td><td>thousands to 100k+ per clip</td><td>Diffusion / flow (DiT)</td></tr>
+  </table></div>
+</section>
+
+<!-- ======================= VISION ================================= -->
+<section>
+  <span class="section-num">01</span>
+  <h2 id="vit">Vision Transformer: images as sequences of patches</h2>
+  <p>ViT (Dosovitskiy et al., 2020) cuts an $H\times W\times C$ image into non-overlapping $P\times P$ patches,
+    flattens each one to a vector of length $P^2C$, and projects it linearly to $d$ dimensions. Learned position embeddings and an
+    optional <code>[CLS]</code> token are added, and then it's a standard Transformer encoder.</p>
+  $$N=\frac{HW}{P^2},\qquad z_0=[x_\text{cls};\,x_p^1E;\,x_p^2E;\dots;x_p^NE]+E_\text{pos},\qquad E\in\mathbb{R}^{(P^2C)\times d}$$
+  <div class="demo">
+    <span class="demo-title">Patchify</span>
+    <div class="controls">
+      <label>patch size P <input type="range" id="vitP" min="0" max="3" value="2"><output for="vitP"></output></label>
+      <button class="btn primary" id="vitPlay">▶ Animate patch → token</button>
+    </div>
+    <canvas id="vitCanvas" height="320"></canvas>
+    <p class="caption" id="vitNote"></p>
+  </div>
+  <div class="callout idea"><b>Inductive bias trade-off</b> CNNs build in locality and translation equivariance. ViT only has
+    the patch grid, so it must <i>learn</i> spatial structure from data. It loses to CNNs on small datasets and wins at scale
+    (JFT-300M, LAION). Attention maps from the <code>[CLS]</code> token often segment objects with no supervision (DINO).</div>
+</section>
+
+<section>
+  <span class="section-num">02</span>
+  <h2 id="clip">CLIP: aligning images and text</h2>
+  <p>To connect vision with language, CLIP (Radford et al., 2021) trains an image encoder and a text encoder so that
+    matching (image, caption) pairs have high cosine similarity and mismatched pairs have low similarity. For a batch of $N$ pairs, the $N\times N$
+    similarity matrix should be <b>diagonal</b>:</p>
+  $$\mathcal{L}=-\frac{1}{2N}\sum_{i}\Big[\log\frac{e^{s_{ii}/\tau}}{\sum_j e^{s_{ij}/\tau}}+\log\frac{e^{s_{ii}/\tau}}{\sum_j e^{s_{ji}/\tau}}\Big],\qquad s_{ij}=\frac{f(\text{img}_i)\cdot g(\text{txt}_j)}{\|f\|\|g\|}$$
+  <div class="demo">
+    <span class="demo-title">Contrastive training (simulation)</span>
+    <div class="controls"><button class="btn primary" id="clipTrain">▶ Train</button><button class="btn" id="clipReset">Reset</button>
+      <label>temperature τ <input type="range" id="clipTau" min="0.02" max="1" step="0.01" value="0.1"><output for="clipTau"></output></label></div>
+    <div class="two-col"><canvas id="clipCanvas" height="300"></canvas><div><canvas id="clipEmb" height="300"></canvas></div></div>
+    <p class="caption" id="clipNote">Left: the similarity matrix (rows = images, cols = captions). Right: embeddings on the unit circle
+      (● image, ◆ text). Real gradient descent on the InfoNCE loss pulls each matching pair together and pushes the others apart.</p>
+  </div>
+  <p>SigLIP replaces the batch softmax with an independent sigmoid per pair, which scales better. CLIP/SigLIP encoders are the
+    "eyes" of most open vision-language models.</p>
+</section>
+
+<section>
+  <span class="section-num">03</span>
+  <h2 id="vlm">Vision-language models (VLMs)</h2>
+  <p>A VLM such as LLaVA, Qwen-VL, InternVL, Llama-3.2-Vision or Gemma 3 bolts a vision encoder onto an LLM:</p>
+  <ol>
+    <li><b>Vision encoder</b> (a ViT, often CLIP/SigLIP) turns the image into $N$ patch features.</li>
+    <li><b>Projector</b> (an MLP, or a resampler / Q-Former that compresses to fewer tokens) maps them into the LLM's embedding space.</li>
+    <li>The <b>visual tokens are spliced into the text sequence</b> where the <code>&lt;image&gt;</code> placeholder was, and the LLM
+      attends over both. (Llama-3.2-Vision instead uses cross-attention layers.)</li>
+  </ol>
+  <div class="demo">
+    <span class="demo-title">LLaVA-style pipeline</span>
+    <div class="controls"><button class="btn primary" id="vlmPlay">▶ Run</button>
+      <label>image tiles <input type="range" id="vlmTiles" min="1" max="6" value="1"><output for="vlmTiles"></output></label></div>
+    <canvas id="vlmCanvas" height="300"></canvas>
+    <p class="caption" id="vlmNote"></p>
+  </div>
+  <div class="grid2">
+    <div class="card"><h4>Training stages</h4><p class="small"><b>1 · Alignment:</b> freeze the ViT and the LLM, train only the projector on
+      image–caption pairs. <b>2 · Visual instruction tuning:</b> unfreeze the LLM (and sometimes the ViT) and train on visual
+      Q&amp;A, OCR, charts and grounding data.</p></div>
+    <div class="card"><h4>High resolution</h4><p class="small">Fixed 336² inputs lose small text. "AnyRes" / dynamic tiling splits
+      big images into tiles plus a thumbnail. Qwen2-VL uses native resolution with 2D-RoPE and merges 2×2 patches to cut tokens.</p></div>
+  </div>
+</section>
+
+<!-- ======================= IMAGE GENERATION ======================== -->
+<section>
+  <span class="section-num">04</span>
+  <h2 id="diffusion">Image generation with diffusion</h2>
+  <p>Generating pixels autoregressively is slow and error-prone. Diffusion models take another route: <b>learn to remove
+    noise</b>. The <b>forward process</b> gradually destroys an image with Gaussian noise. A network learns the
+    <b>reverse process</b>, and generation starts from pure noise and denoises step by step.</p>
+  $$q(x_t\mid x_0)=\mathcal N\!\big(\sqrt{\bar\alpha_t}\,x_0,\;(1-\bar\alpha_t)I\big)\;\Longleftrightarrow\; x_t=\sqrt{\bar\alpha_t}\,x_0+\sqrt{1-\bar\alpha_t}\,\varepsilon,\quad \varepsilon\sim\mathcal N(0,I)$$
+  $$\mathcal L_\text{simple}=\mathbb E_{x_0,\varepsilon,t}\big\|\varepsilon-\varepsilon_\theta(x_t,t,c)\big\|^2\qquad\text{(predict the noise that was added)}$$
+  <div class="demo">
+    <span class="demo-title">Forward (noising) &amp; reverse (denoising)</span>
+    <div class="controls">
+      <label>timestep t <input type="range" id="dfT" min="0" max="1000" value="0"><output for="dfT"></output></label>
+      <span class="btn-group pill-tabs" id="dfSched"><button class="btn" data-v="cos">cosine schedule</button><button class="btn" data-v="lin">linear schedule</button></span>
+      <button class="btn primary" id="dfRev">▶ Generate (reverse, 50 DDIM steps)</button>
+      <button class="btn" id="dfFwd">▶ Noise it</button>
+    </div>
+    <div class="two-col">
+      <canvas id="dfImg" height="300"></canvas>
+      <div><canvas id="dfPlot" height="200"></canvas>
+        <div class="stat-row"><div class="stat"><div class="label">√ᾱₜ (signal)</div><div class="value o" id="dfSig"></div></div>
+        <div class="stat"><div class="label">√(1−ᾱₜ) (noise)</div><div class="value r" id="dfNoise"></div></div>
+        <div class="stat"><div class="label">SNR (dB)</div><div class="value" id="dfSNR"></div></div></div>
+      </div>
+    </div>
+    <p class="caption">The reverse animation uses an <i>oracle</i> denoiser that knows the true $x_0$, so you can see the DDIM update
+      $x_{t-1}=\sqrt{\bar\alpha_{t-1}}\hat x_0+\sqrt{1-\bar\alpha_{t-1}}\,\hat\varepsilon$ in action. A real model must <i>predict</i> $\hat\varepsilon$ from $x_t$, which is the whole learning problem.</p>
+  </div>
+
+  <h3 id="cfg">Classifier-free guidance (CFG)</h3>
+  <p>To follow the prompt more strongly, the model is trained with the condition randomly dropped (~10% of the time), so it
+    learns both $\varepsilon_\theta(x_t,c)$ and $\varepsilon_\theta(x_t,\varnothing)$. At sampling time we extrapolate:</p>
+  $$\tilde\varepsilon=\varepsilon_\theta(x_t,\varnothing)+w\,\big(\varepsilon_\theta(x_t,c)-\varepsilon_\theta(x_t,\varnothing)\big)$$
+  <div class="demo">
+    <span class="demo-title">Guidance in 2-D (real Langevin sampling)</span>
+    <div class="controls">
+      <label>guidance scale w <input type="range" id="cfgW" min="0" max="8" step="0.5" value="1"><output for="cfgW"></output></label>
+      <span class="btn-group pill-tabs" id="cfgC"><button class="btn" data-v="0">class: ● amber</button><button class="btn" data-v="1">class: ● cyan</button><button class="btn" data-v="2">class: ● violet</button></span>
+      <button class="btn primary" id="cfgRun">▶ Sample 400 points</button>
+    </div>
+    <canvas id="cfgCanvas" height="320"></canvas>
+    <p class="caption">The data are three Gaussian blobs (one per class). Samples follow the guided score $\nabla\log p(x)+w\,[\nabla\log p(x|c)-\nabla\log p(x)]$.
+      With w = 1 you get the true conditional. Larger w pushes samples <b>further from the other classes</b>, giving sharper, more prompt-faithful
+      results with <b>less diversity</b>, which is the classic CFG trade-off.</p>
+  </div>
+
+  <h3 id="flow-matching">Flow matching &amp; rectified flow</h3>
+  <p>Newer models (Stable Diffusion 3, Flux, many video models) learn a <b>velocity field</b> that transports noise to data along
+    (nearly) <b>straight lines</b>:</p>
+  $$x_t=(1-t)\,x_0+t\,x_1,\quad x_0\sim\mathcal N(0,I),\;x_1\sim p_\text{data},\qquad \mathcal L=\mathbb E\,\big\|v_\theta(x_t,t)-(x_1-x_0)\big\|^2$$
+  <p>Sampling integrates $\frac{dx}{dt}=v_\theta(x,t)$ from $t=0$ to 1. Straighter paths mean fewer steps: 20–50 instead of the 1000 of the original DDPM,
+    and distilled variants get down to 1–4.</p>
+  <div class="demo">
+    <span class="demo-title">Noise → data transport</span>
+    <div class="controls">
+      <span class="btn-group pill-tabs" id="fmShape"><button class="btn" data-v="spiral">spiral</button><button class="btn" data-v="moons">two moons</button><button class="btn" data-v="logo">ring + dot</button></span>
+      <label><input type="checkbox" id="fmTrails" checked> show paths</label>
+      <button class="btn primary" id="fmPlay">▶ Flow</button>
+      <label>t <input type="range" id="fmT" min="0" max="1" step="0.01" value="0"><output for="fmT"></output></label>
+    </div>
+    <canvas id="fmCanvas" height="340"></canvas>
+  </div>
+
+  <h3 id="latent-dit">Latent diffusion &amp; the Diffusion Transformer (DiT)</h3>
+  <p>Diffusing 1024×1024×3 pixels directly is very expensive. <b>Latent diffusion</b> (Rombach et al., 2022) first compresses the image with
+    a VAE to a latent such as 128×128×16, diffuses there, and decodes at the end. The denoiser used to be a U-Net. Since <b>DiT</b>
+    (Peebles &amp; Xie, 2023) it's increasingly a <b>Transformer over latent patches</b>:</p>
+  <div class="grid3">
+    <div class="card"><h4>Patchify the latent</h4><p class="small">A 64×64×4 latent with patch 2 → 32×32 = <b>1024 tokens</b>. These are the "words".</p></div>
+    <div class="card"><h4>adaLN-Zero conditioning</h4><p class="small">The timestep and class embeddings regress per-block scale/shift/gate:
+      $h\leftarrow h+\alpha\cdot F(\gamma\,\text{LN}(h)+\beta)$, with $\alpha$ initialized to 0 so every block starts as the identity.</p></div>
+    <div class="card"><h4>MMDiT (SD3, Flux)</h4><p class="small">Text tokens and image tokens get separate weights but share <b>one joint
+      attention</b>, so text and image attend to each other in both directions at every layer.</p></div>
+  </div>
+  <div class="demo">
+    <span class="demo-title">Latent diffusion pipeline</span>
+    <canvas id="ldCanvas" height="220"></canvas>
+  </div>
+
+  <h3 id="ar-image">Autoregressive image generation</h3>
+  <p>The other path: turn an image into <b>discrete tokens</b> with a VQ-VAE/VQGAN (each latent vector snaps to its nearest
+    codebook entry), then let a decoder-only Transformer predict image tokens like words (DALL·E 1, Parti, LlamaGen, Chameleon).
+    Variants predict many tokens at once (MaskGIT) or coarse-to-fine scales (VAR). Natively multimodal LLMs that output images
+    use this family or hybrid AR+diffusion designs.</p>
+  <div class="demo">
+    <span class="demo-title">Vector quantization + raster-order generation</span>
+    <div class="controls"><label>codebook size <input type="range" id="vqK" min="2" max="64" value="16"><output for="vqK"></output></label>
+      <button class="btn primary" id="vqGen">▶ Generate tokens</button></div>
+    <div class="two-col"><canvas id="vqCanvas" height="280"></canvas><canvas id="vqGrid" height="280"></canvas></div>
+    <p class="caption">Left: continuous encoder outputs (dots) snap to the nearest codebook vector (◆), which defines each Voronoi cell.
+      Right: an AR model emits a 16×16 grid of code indices left-to-right, top-to-bottom, each conditioned on all previous ones.</p>
+  </div>
+</section>
+
+<!-- ======================= AUDIO ================================= -->
+<section>
+  <span class="section-num">05</span>
+  <h2 id="audio">Audio: spectrograms, Whisper &amp; neural codecs</h2>
+  <h3 id="spectrogram">From waveform to log-mel spectrogram</h3>
+  <p>Raw audio is 16 000–48 000 samples per second, far too long for attention. The standard front end is the
+    <b>short-time Fourier transform</b>: slide a window (25 ms) with a hop (10 ms), take the FFT of each frame, map frequencies to the
+    perceptual <b>mel scale</b> $m=2595\log_{10}(1+f/700)$, and take the log.</p>
+  <div class="demo">
+    <span class="demo-title">Live STFT (computed in your browser)</span>
+    <div class="controls">
+      <span class="btn-group pill-tabs" id="spSig"><button class="btn" data-v="chirp">rising chirp</button><button class="btn" data-v="chord">C-major arpeggio</button><button class="btn" data-v="vowel">vowel-like (formants)</button><button class="btn" data-v="beat">drum beat</button></span>
+      <label>window <input type="range" id="spWin" min="7" max="10" value="9"><output for="spWin"></output></label>
+      <label><input type="checkbox" id="spMel" checked> mel scale</label>
+      <button class="btn" id="spPlay">🔊 Play</button>
+    </div>
+    <canvas id="spWave" height="90"></canvas>
+    <canvas id="spSpec" height="240" style="margin-top:.5rem"></canvas>
+    <p class="caption">A longer window gives sharper frequency resolution but blurs time (the time–frequency uncertainty principle). Whisper uses 80 or 128 mel bins,
+      a 25 ms window and a 10 ms hop, so 30 s of audio becomes 3000 frames, which a stride-2 conv stem halves to <b>1500 encoder tokens</b>.</p>
+  </div>
+
+  <h3 id="whisper">Whisper: speech recognition as translation</h3>
+  <p>Whisper (Radford et al., 2022) is a plain encoder–decoder Transformer trained on 680k hours of weakly supervised audio. The
+    encoder reads the log-mel spectrogram. The decoder writes text, steered by <b>special task tokens</b>:</p>
+  <pre><code>&lt;|startoftranscript|&gt; &lt;|en|&gt; &lt;|transcribe|&gt; &lt;|0.00|&gt; The cat sat on the mat. &lt;|2.40|&gt; &lt;|endoftext|&gt;
+&lt;|startoftranscript|&gt; &lt;|fr|&gt; &lt;|translate|&gt; ...   ← same model, speech translation</code></pre>
+  <p>Its cross-attention is the same mechanism you saw on the <a href="attention.html#cross">attention page</a>. Here, text tokens attend to audio frames.</p>
+
+  <h3 id="codecs">Neural audio codecs &amp; residual vector quantization</h3>
+  <p>To <b>generate</b> audio with a language model we need discrete tokens that can be decoded back into high-quality sound.
+    Codecs like SoundStream, EnCodec, DAC and Mimi use a conv encoder → <b>Residual Vector Quantization</b> → conv decoder. RVQ quantizes in
+    stages: codebook 1 quantizes the vector, codebook 2 quantizes the <i>remaining error</i>, and so on.</p>
+  $$r_0=z,\quad q_k=\text{nearest}(C_k, r_{k-1}),\quad r_k=r_{k-1}-q_k,\qquad \hat z=\sum_{k=1}^{K}q_k$$
+  <div class="demo">
+    <span class="demo-title">RVQ, stage by stage</span>
+    <div class="controls"><label>codebooks K <input type="range" id="rvqK" min="1" max="6" value="1"><output for="rvqK"></output></label>
+      <button class="btn" id="rvqNew">🎲 new vector</button></div>
+    <div class="two-col"><canvas id="rvqCanvas" height="300"></canvas>
+      <div><div id="rvqBars"></div>
+        <div class="stat-row"><div class="stat"><div class="label">bitrate @ 75 Hz, 1024-entry codebooks</div><div class="value" id="rvqBit"></div></div></div>
+        <p class="small muted">Each codebook adds 10 bits per frame. EnCodec at 24 kHz: 75 frames/s × 8 codebooks × 10 bits = 6 kbps.</p></div></div>
+  </div>
+
+  <h3 id="audio-gen">Generating speech &amp; music</h3>
+  <div class="grid2">
+    <div class="card"><h4>Codec language models</h4><p class="small"><b>VALL-E</b> treats TTS as next-token prediction over EnCodec codes,
+      conditioned on text plus a 3-second voice prompt (zero-shot voice cloning). <b>AudioLM</b> goes coarse-to-fine: semantic tokens
+      (w2v-BERT) → coarse acoustic → fine acoustic.</p></div>
+    <div class="card"><h4>Diffusion / flow for audio</h4><p class="small">Stable Audio, AudioLDM and F5-TTS run diffusion or flow matching
+      on continuous latents or mel-spectrograms, often with a DiT backbone. They're fast and don't suffer AR error accumulation.</p></div>
+  </div>
+  <div class="demo">
+    <span class="demo-title">MusicGen delay pattern</span>
+    <div class="controls"><span class="btn-group pill-tabs" id="dlyPick"><button class="btn" data-v="flat">flattened (K× longer)</button><button class="btn" data-v="parallel">parallel</button><button class="btn" data-v="delay">delay pattern</button></span>
+      <button class="btn primary" id="dlyPlay">▶ Decode</button></div>
+    <canvas id="dlyCanvas" height="200"></canvas>
+    <p class="caption" id="dlyNote"></p>
+  </div>
+</section>
+
+<!-- ======================= VIDEO ================================= -->
+<section>
+  <span class="section-num">06</span>
+  <h2 id="video">Video generation</h2>
+  <p>A video is an image with a time axis, so the pipeline is latent diffusion lifted to 3D. In outline:
+    <b>text encoder</b> → <b>spacetime DiT</b> denoising a <b>3D latent</b> → <b>3D (causal) VAE</b> decoder. OpenAI's Sora report (2024)
+    popularized "spacetime patches". Open models such as HunyuanVideo, Wan, CogVideoX, Mochi and LTX-Video use the same recipe.</p>
+  <h3 id="spacetime">Spacetime patches</h3>
+  <div class="demo">
+    <span class="demo-title">Video → latent → tokens</span>
+    <div class="controls">
+      <label>seconds <input type="range" id="vdS" min="1" max="20" value="5"><output for="vdS"></output></label>
+      <label>fps <input type="range" id="vdF" min="8" max="30" value="24"><output for="vdF"></output></label>
+      <span class="btn-group pill-tabs" id="vdR"><button class="btn" data-v="480">480p</button><button class="btn" data-v="720">720p</button><button class="btn" data-v="1080">1080p</button></span>
+    </div>
+    <canvas id="vdCanvas" height="300"></canvas>
+    <div class="stat-row" id="vdStats"></div>
+    <p class="caption">Assumes a typical 3D VAE (4× temporal, 8×8 spatial compression, 16 channels) and 1×2×2 patches. A full 3D attention
+      layer over these tokens costs $O(N^2)$, which is why video models are among the most compute-hungry models in existence.</p>
+  </div>
+  <h3 id="video-attn">Full vs factorized attention</h3>
+  <div class="demo">
+    <span class="demo-title">Who can a token see?</span>
+    <div class="controls"><span class="btn-group pill-tabs" id="vaPick"><button class="btn" data-v="full">full 3D</button><button class="btn" data-v="spatial">spatial only</button><button class="btn" data-v="temporal">temporal only</button><button class="btn" data-v="window">3D window</button></span></div>
+    <canvas id="vaCanvas" height="240"></canvas>
+    <p class="caption" id="vaNote"></p>
+  </div>
+  <div class="grid3">
+    <div class="card"><h4>Temporal consistency</h4><p class="small">Objects must keep their identity across frames. Joint
+      spacetime attention plus training on long clips gives emergent 3D consistency and object permanence.</p></div>
+    <div class="card"><h4>Conditioning</h4><p class="small">Text (T5/LLM encoders via cross- or joint attention), a first frame
+      (image-to-video: concatenate its latent), camera motion, or audio.</p></div>
+    <div class="card"><h4>Causal VAEs</h4><p class="small">The first frame is encoded on its own and later frames only look backwards, so
+      one VAE handles both images and video and supports streaming.</p></div>
+  </div>
+</section>
+
+<!-- ======================= vLLM ================================= -->
+<section>
+  <span class="section-num">07</span>
+  <h2 id="vllm">Serving it all: vLLM</h2>
+  <p>Training a model is half the story. <b>vLLM</b> (Kwon et al., 2023) is an open-source inference engine that made LLM and VLM serving
+    2–4× more efficient. Its core insight: <b>decode is memory-bound, and the KV cache was being wasted</b>. Pre-allocating a
+    contiguous max-length buffer per request wasted 60–80% of KV memory through fragmentation and over-reservation.</p>
+
+  <h3 id="paged">PagedAttention</h3>
+  <p>Borrowing from operating-system virtual memory, the KV cache is split into fixed-size <b>blocks</b> (e.g. 16 tokens). Each
+    sequence has a <b>block table</b> that maps logical blocks to physical blocks anywhere in GPU memory. Blocks are allocated only
+    when they're needed, and identical prefixes can <b>share</b> blocks (copy-on-write).</p>
+  <div class="demo">
+    <span class="demo-title">Block tables in action</span>
+    <div class="controls"><button class="btn primary" id="pgStep">Decode step</button><button class="btn" id="pgAuto">▶ Auto</button>
+      <button class="btn" id="pgAdd">+ New request</button><button class="btn" id="pgReset">Reset</button>
+      <span class="btn-group pill-tabs" id="pgMode"><button class="btn" data-v="paged">PagedAttention</button><button class="btn" data-v="naive">naive contiguous</button></span></div>
+    <canvas id="pgCanvas" height="320"></canvas>
+    <div class="stat-row" id="pgStats"></div>
+  </div>
+
+  <h3 id="batching">Continuous batching</h3>
+  <p>Static batching waits for the <i>longest</i> request in a batch to finish before starting new ones, so GPU slots sit idle.
+    <b>Continuous (in-flight) batching</b> schedules per iteration: a finished sequence leaves and a waiting one takes its slot at the very next step.</p>
+  <div class="demo">
+    <span class="demo-title">Static vs continuous batching</span>
+    <div class="controls"><button class="btn primary" id="cbPlay">▶ Simulate</button></div>
+    <canvas id="cbCanvas" height="280"></canvas>
+    <p class="caption" id="cbNote"></p>
+  </div>
+
+  <h3 id="vllm-features">Other tricks in the engine</h3>
+  <div class="grid2">
+    <div class="card"><h4>Prefix caching</h4><p class="small">Shared system prompts and few-shot examples are hashed by block and reused
+      across requests, so their prefill compute is skipped.</p></div>
+    <div class="card"><h4>Chunked prefill</h4><p class="small">Long prompts are split into chunks and mixed with decode steps, which keeps
+      latency smooth for everyone else.</p></div>
+    <div class="card"><h4>Speculative decoding</h4><p class="small">A draft model, n-gram lookup or EAGLE/Medusa heads propose $k$ tokens and the
+      target model verifies them in one pass. Rejection sampling keeps the output distribution exact.</p></div>
+    <div class="card"><h4>Parallelism &amp; quantization</h4><p class="small">Tensor, pipeline and expert parallelism across GPUs, and
+      FP8/INT8/INT4 (GPTQ, AWQ) weights and FP8 KV cache. See <a href="training.html#quantization">quantization</a>.</p></div>
+  </div>
+  <h3 id="vllm-multimodal">Serving a vision-language model with vLLM</h3>
+  <p>vLLM supports many VLMs (Qwen-VL, LLaVA, InternVL, Gemma 3, Llama-3.2-Vision and others) as well as audio-LLMs. The vision encoder runs on the image
+    and its tokens are cached and spliced into the sequence. From then on it's ordinary paged, continuously batched decoding.</p>
+  <pre><code># 1) start an OpenAI-compatible server (model choice is an example)
+vllm serve Qwen/Qwen2.5-VL-7B-Instruct --max-model-len 16384 --limit-mm-per-prompt image=4
+
+# 2) query it like the OpenAI API
+curl http://localhost:8000/v1/chat/completions -H "Content-Type: application/json" -d '{
+  "model": "Qwen/Qwen2.5-VL-7B-Instruct",
+  "messages": [{"role": "user", "content": [
+     {"type": "image_url", "image_url": {"url": "https://example.com/cat.jpg"}},
+     {"type": "text", "text": "What is the cat sitting on?"}]}]
+}'</code></pre>
+  <pre><code># offline batch inference in Python
+from vllm import LLM, SamplingParams
+llm = LLM(model="Qwen/Qwen2.5-VL-7B-Instruct", max_model_len=16384)
+params = SamplingParams(temperature=0.2, max_tokens=256)
+outputs = llm.chat([{"role": "user", "content": [
+    {"type": "image_url", "image_url": {"url": "https://example.com/cat.jpg"}},
+    {"type": "text", "text": "Describe this image."}]}], params)
+print(outputs[0].outputs[0].text)</code></pre>
+  <div class="callout warn"><b>Note on generation models</b> vLLM's core is optimized for autoregressive token generation, i.e. LLMs, VLMs
+    and audio-LMs that output text or discrete tokens. Diffusion image/video generators are usually served with other stacks
+    (e.g. diffusers-based servers, xDiT, or vendor runtimes), since their cost is many full denoising passes rather than KV-cached decoding.
+    Check the current vLLM docs for the latest supported model list, which changes quickly.</div>
+
+
+</section>
+<section class="field-notes">
+  <span class="section-num">08</span>
+  <h2 id="gen-field-notes">Field notes: limits, capacity, tricks &amp; stories</h2>
+  <div class="notes-grid">
+    <div class="note-card limit"><h4><span class="icon r">⚠</span>Limitations</h4><ul>
+      <li><b>Diffusion is slow by construction:</b> 20–50 full network passes per sample, ×2 with CFG. Distilled few-step models trade away some diversity and quality.</li>
+      <li><b>Compositional failures:</b> counting, spatial relations ("left of"), binding attributes to the right object, and legible text have improved greatly, but they still fail on hard prompts.</li>
+      <li><b>VLM hallucination:</b> vision-language models confidently describe objects that aren't there, especially small or occluded ones. Low resolution and token compression make it worse.</li>
+      <li><b>Video:</b> physics violations (objects merging, liquids behaving oddly), identity drift over long shots, and short clip lengths. Compute grows with frames × resolution, squared in attention.</li>
+      <li><b>Audio:</b> AR codec models can drift, repeat or mispronounce over long outputs. Codec artifacts appear at low bitrates. Music models struggle with long-range song structure.</li>
+      <li><b>Evaluation is hard:</b> FID, CLIP-score and FVD correlate only loosely with human judgement, so human preference studies remain the gold standard.</li>
+      <li><b>Misuse:</b> deepfakes and voice cloning. Watermarking (e.g. SynthID) and provenance metadata (C2PA) are partial answers.</li>
+    </ul></div>
+    <div class="note-card tip"><h4><span class="icon o">✦</span>Tips &amp; tricks</h4><ul>
+      <li><b>CFG scale</b> of ~3–7 is a common sweet spot. Higher values give over-saturated, "burnt" images. <i>Negative prompts</i> simply replace the unconditional branch with a condition to steer away from.</li>
+      <li>Use modern samplers (DPM-Solver++, Euler for flow models): 20–30 steps usually match 1000-step DDPM.</li>
+      <li><b>Cache what doesn't change:</b> text-encoder outputs across steps, image-encoder outputs for VLM multi-turn chats (vLLM does this), and VAE latents of your training set.</li>
+      <li>For VLMs, give enough resolution for the task (OCR and charts need high-res tiles), and put the image <i>before</i> the question in the prompt.</li>
+      <li><b>vLLM:</b> set <code>--max-model-len</code> to what you actually need (it frees KV memory), and tune <code>--gpu-memory-utilization</code> (default 0.9).
+        Enable prefix caching for shared system prompts, use <code>--kv-cache-dtype fp8</code> for long contexts, and use the offline <code>LLM</code> API for batch jobs.</li>
+      <li>Fine-tune image models cheaply with <b>LoRA</b> on the DiT/U-Net attention layers. 10–50 images are enough for a style or subject (DreamBooth-LoRA).</li>
+    </ul></div>
+    <div class="note-card cap"><h4><span class="icon q">▦</span>Capacity planning rules of thumb</h4><ul>
+      <li>Cost per image ≈ steps × (CFG ? 2 : 1) × forward FLOPs. Forward ≈ $2PN_\text{tok}$ + attention $\approx 4LN_\text{tok}^2d$.</li>
+      <li>Doubling image side length gives 4× tokens: ~4× linear cost and ~16× attention cost.</li>
+      <li>VLM serving: an image is 256–3000 extra prompt tokens. Budget prefill compute and KV memory as if the user had pasted that much text.</li>
+      <li>Audio LM: 75 Hz × 8 codebooks = 600 tokens/s of audio if flattened, which is why delay or parallel patterns are essential.</li>
+    </ul></div>
+  </div>
+  <div class="demo">
+    <span class="demo-title">Generation cost planner</span>
+    <div data-cap="gen"></div>
+    <p class="caption">Rough FLOP estimates assuming ~40% utilization. Real latency also depends on the VAE decode, text encoder, kernels and parallelism.</p>
+  </div>
+
+  <h3 id="gen-anecdotes">Anecdotes</h3>
+  <div class="anecdotes">
+    <div class="anecdote"><span class="year">2015 → 2020</span><h5>An idea from thermodynamics, revived</h5>Diffusion models were introduced in 2015 by Sohl-Dickstein et al., inspired by non-equilibrium statistical physics, and largely ignored.
+      In 2020 Ho, Jain &amp; Abbeel's DDPM paper made them competitive with GANs, and within two years diffusion dominated image generation.</div>
+    <div class="anecdote"><span class="year">2020</span><h5>"An Image is Worth 16x16 Words"</h5>The ViT paper's title says the whole idea: treat image patches as words. Many vision researchers doubted a model with
+      so little visual inductive bias could win, until it was pretrained at scale.</div>
+    <div class="anecdote"><span class="year">2021</span><h5>A workshop paper that powers every generator</h5>Classifier-free guidance by Ho &amp; Salimans first appeared as a NeurIPS workshop paper. Its trick (randomly drop the prompt during
+      training, then extrapolate at sampling time) is now in essentially every text-to-image and text-to-video system.</div>
+    <div class="anecdote"><span class="year">2022</span><h5>Image generation on a gaming GPU</h5>Stable Diffusion's open release in August 2022 ran on consumer graphics cards thanks to latent diffusion's ~48× compression. An enormous
+      community ecosystem (LoRAs, ControlNet, UIs) appeared within months.</div>
+    <div class="anecdote"><span class="year">2023</span><h5>vLLM began with a chatbot demo</h5>vLLM came out of UC Berkeley's Sky Computing Lab and served the Vicuna demo and Chatbot Arena, which needed far more throughput than existing
+      servers could provide on a university budget. PagedAttention was the fix.</div>
+    <div class="anecdote"><span class="year">2024</span><h5>"Video generation models as world simulators"</h5>OpenAI titled its Sora technical report with a bold claim: scaling video generation might yield general simulators of the physical world.
+      The same claim is debated in the JEPA camp, which argues that prediction should happen in latent space instead (see <a href="vjepa.html">V-JEPA</a>).</div>
+  </div>
+
+  <h3 id="gen-faq">Deeper questions (FAQ)</h3>
+  <div class="faq">
+    <details><summary>Diffusion or autoregressive: which will win for images?</summary><p>Both are alive. Diffusion and flow excel at continuous, high-fidelity outputs and
+      parallel refinement. AR excels at tight integration with language models (one model, one token stream) and at following complex instructions. Hybrids (an AR backbone with a diffusion head,
+      or masked/next-scale prediction) are a very active area.</p></details>
+    <details><summary>Why compress to a latent at all?</summary><p>Most pixel-level detail is perceptually redundant. A VAE trained with perceptual and adversarial losses removes it,
+      so the expensive generative model spends its capacity on semantics and composition. The price: the VAE caps fine detail, and its artifacts (e.g. small text) show up in outputs.</p></details>
+    <details><summary>What's the difference between DDPM, DDIM and flow matching samplers?</summary><p>DDPM samples stochastically through many small steps. DDIM uses the same trained
+      network with a deterministic update that can skip steps. Flow matching trains a velocity field with (near-)straight paths, so ODE solvers need few steps. All three share the core idea: learn to move noise towards data.</p></details>
+    <details><summary>How do VLMs handle multiple images or video?</summary><p>Each image (or sampled video frame) becomes its own block of visual tokens, often with
+      special separator tokens and timestamps. Long videos are subsampled and token-merged (e.g. 2×2 pooling) to fit the context window.</p></details>
+  </div>
+
+  <div class="nextprev">
+    <a href="attention.html"><small>Previous</small>← Attention</a>
+    <a class="next" href="training.html"><small>Next</small>Fine-tune · Distil · Quantize →</a>
+  </div>
+</section>
+
+</main>
+</div>
+</body>
+</html>

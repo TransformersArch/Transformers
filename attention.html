@@ -1,0 +1,399 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Attention, Deep Dive — Transformers, Visually</title>
+<link rel="icon" type="image/svg+xml" href="assets/favicon.svg">
+<link rel="canonical" href="https://transformersarch.github.io/attention.html">
+<meta name="theme-color" content="#070b14">
+<meta property="og:type" content="website"><meta property="og:url" content="https://transformersarch.github.io/attention.html"><meta property="og:title" content="Attention, Deep Dive — Transformers, Visually">
+<meta property="og:description" content="Interactive, animated deep dives into Transformers: attention, multimodal generation, fine-tuning, distillation, quantization and V-JEPA."><meta name="twitter:card" content="summary">
+<meta name="description" content="Interactive, animated deep dives into Transformers: attention, multimodal generation, fine-tuning, distillation, quantization and V-JEPA.">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&family=JetBrains+Mono:wght@400;500;700&display=swap">
+<link rel="stylesheet" href="assets/css/style.css">
+<script defer src="assets/js/capacity.js"></script>
+<script defer src="assets/js/common.js"></script>
+<script defer src="assets/js/attention.js"></script>
+<style>
+  .xgrid { display: inline-grid; gap: 3px; }
+  .xgrid input { width: 4.2em; padding: .25rem .3rem; text-align: center; font-size: .8rem; }
+  .calc-box { font: .85rem/1.9 var(--mono); background: #0a1120; border: 1px solid var(--line); border-radius: 8px; padding: .7rem 1rem; margin-top: .8rem; overflow-x: auto; white-space: nowrap; }
+  .calc-box .term { padding: .1rem .3rem; border-radius: 4px; }
+  #sentSvg { width: 100%; height: auto; }
+  .heads-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: .8rem; }
+  .heads-grid canvas { width: 100%; }
+  .heads-grid .hname { font: 600 .8rem var(--mono); color: var(--muted); margin-bottom: .3rem; }
+  .sm-sliders { display: grid; grid-template-columns: auto 1fr auto; gap: .2rem .7rem; align-items: center; font: .85rem var(--mono); }
+  .click-hint { font-size: .8rem; color: var(--q); }
+  #stepper table.mat td { cursor: pointer; }
+</style>
+</head>
+<body>
+
+<header class="hero">
+  <div class="eyebrow">Part 2 · Attention</div>
+  <h1>Attention, <span class="grad-text">all the way down</span></h1>
+  <p class="lead">The one operation that made Transformers work, taken apart until nothing is magic. You'll build
+    intuition with a colour-mixing toy, see attention resolve real ambiguities in several sentences, compute it by
+    hand, step by step, and then learn how modern models make it fast and cheap.</p>
+</header>
+
+<div class="layout">
+<aside class="toc"></aside>
+<main class="content">
+
+<!-- ================================================================== -->
+<section>
+  <span class="section-num">01</span>
+  <h2 id="intuition">Intuition: a soft dictionary lookup</h2>
+  <p>A Python dictionary does a <b>hard</b> lookup: the query must exactly equal one key, and you get exactly one
+    value back. Attention does a <b>soft</b> lookup. The query is compared with <i>every</i> key, each comparison
+    gives a similarity score, the scores become weights that sum to 1, and you get back a <b>weighted blend of all
+    values</b>.</p>
+  $$\text{output} = \sum_{j} \underbrace{\operatorname{softmax}_j\big(\text{sim}(q, k_j)\big)}_{\text{weight } a_j}\; v_j$$
+  <p>In the toy below, each key is a direction and each value is a <b>colour</b>. Rotate the query, and the output
+    colour is the attention-weighted mix of the value colours. Lower the temperature and the soft lookup turns into
+    a hard one.</p>
+  <div class="demo">
+    <span class="demo-title">Colour-mixing attention</span>
+    <div class="controls">
+      <label>query angle <input type="range" id="cmA" min="0" max="360" value="40"><output for="cmA"></output></label>
+      <label>query length (sharpness) <input type="range" id="cmL" min="0.2" max="4" step="0.1" value="1.5"><output for="cmL"></output></label>
+    </div>
+    <div class="two-col">
+      <canvas id="cmCanvas" height="300"></canvas>
+      <div>
+        <div id="cmBars"></div>
+        <div style="display:flex;align-items:center;gap:1rem;margin-top:1rem">
+          <div id="cmSwatch" style="width:90px;height:90px;border-radius:16px;border:2px solid #2d3e63"></div>
+          <div class="small muted">Output = Σ aⱼ·valueⱼ<br><span id="cmRGB" class="mono"></span></div>
+        </div>
+      </div>
+    </div>
+    <p class="caption">A longer query vector makes all the dot products bigger, which sharpens the softmax. That's why the
+      size of $q\cdot k$ matters so much (see <a href="#scaling">why √dₖ</a>).</p>
+  </div>
+</section>
+
+<!-- ================================================================== -->
+<section>
+  <span class="section-num">02</span>
+  <h2 id="qkv">Query, Key, Value: three roles for every token</h2>
+  <p>In self-attention the queries, keys <i>and</i> values all come from the same sequence $X\in\mathbb{R}^{n\times d}$,
+    through three different learned linear maps:</p>
+  $$Q = XW_Q,\qquad K = XW_K,\qquad V = XW_V,\qquad W_Q,W_K\in\mathbb{R}^{d\times d_k},\;W_V\in\mathbb{R}^{d\times d_v}$$
+  <div class="grid3">
+    <div class="card"><h3 class="q">Query $q_i$</h3><p class="small">"What am I looking for?" The pronoun
+      <i>it</i> might emit a query meaning <i>"I need a singular noun that can be tired."</i></p></div>
+    <div class="card"><h3 class="k">Key $k_j$</h3><p class="small">"What do I offer, as a label?" <i>animal</i> advertises
+      <i>"singular noun, animate."</i> Keys are compared with queries but never mixed into the output.</p></div>
+    <div class="card"><h3 class="v">Value $v_j$</h3><p class="small">"What do I hand over if chosen?" The actual
+      information copied into the querying token, e.g. the meaning of <i>animal</i>.</p></div>
+  </div>
+  <div class="callout idea"><b>Why separate matrices?</b> If keys and queries were the same vector, attention would
+    be symmetric: $i$ would attend to $j$ exactly as much as $j$ attends to $i$, and each token would attend most to itself.
+    Separate $W_Q, W_K$ allow asymmetric relations like "verb looks for its subject". A separate $W_V$ decouples
+    <i>how you are found</i> from <i>what you transmit</i>.</div>
+</section>
+
+<!-- ================================================================== -->
+<section>
+  <span class="section-num">03</span>
+  <h2 id="examples">Attention resolving meaning: worked examples</h2>
+  <p>Pick a sentence, then click any word to make it the query. Arcs show where it attends, and the heatmap shows the full
+    attention matrix for the selected <b>head</b>. These patterns are hand-crafted to mirror what real trained heads
+    are known to do (coreference, previous-token, syntactic agreement and so on).</p>
+  <div class="demo">
+    <span class="demo-title">Sentence explorer</span>
+    <div class="pill-tabs" id="exPick">
+      <button class="btn" data-v="tired">"…it was too tired"</button>
+      <button class="btn" data-v="wide">"…it was too wide"</button>
+      <button class="btn" data-v="bank1">bank (river)</button>
+      <button class="btn" data-v="bank2">bank (money)</button>
+      <button class="btn" data-v="agree">subject–verb agreement</button>
+      <button class="btn" data-v="code">code</button>
+    </div>
+    <div class="pill-tabs" id="headPick"></div>
+    <svg id="sentSvg" viewBox="0 0 900 230"></svg>
+    <div class="two-col">
+      <div><h4>Attention matrix (rows = queries, cols = keys)</h4><canvas id="exHeat" height="300"></canvas></div>
+      <div class="step-explain" id="exNote"></div>
+    </div>
+  </div>
+</section>
+
+<!-- ================================================================== -->
+<section>
+  <span class="section-num">04</span>
+  <h2 id="calculator">Scaled dot-product attention, computed by hand</h2>
+  $$\boxed{\;\text{Attention}(Q,K,V)=\operatorname{softmax}\!\Big(\frac{QK^\top}{\sqrt{d_k}} + M\Big)V\;}$$
+  <p>Below: 4 tokens, $d_\text{model}=4$, $d_k=d_v=3$. <b>Edit any number in X</b>, or pick a preset, and every later
+    step recomputes. In any result matrix, <span class="click-hint">click a cell</span> to see exactly which numbers produced it.</p>
+  <div class="demo">
+    <span class="demo-title">Step-by-step attention calculator</span>
+    <div class="controls">
+      <span class="btn-group pill-tabs" id="xPreset">
+        <button class="btn" data-v="a">Example A · "I love tiny cats"</button>
+        <button class="btn" data-v="b">Example B · duplicates</button>
+        <button class="btn" data-v="c">Example C · one loud token</button>
+        <button class="btn" data-v="r">🎲 random</button>
+      </span>
+      <label><input type="checkbox" id="causal"> causal mask</label>
+    </div>
+    <div class="two-col" style="grid-template-columns: auto 1fr; align-items:center">
+      <div><h4>Input X (editable)</h4><div class="xgrid" id="xGrid"></div></div>
+      <div class="small muted" id="xNote"></div>
+    </div>
+    <hr style="margin:1.2rem 0">
+    <div id="stepper"></div>
+    <div class="calc-box" id="calcBox">Click a cell in any result matrix to see its calculation.</div>
+  </div>
+</section>
+
+<!-- ================================================================== -->
+<section>
+  <span class="section-num">05</span>
+  <h2 id="scaling">Why divide by √dₖ?</h2>
+  <p>Suppose the components of $q$ and $k$ are independent, with mean 0 and variance 1. Then</p>
+  $$\operatorname{Var}(q\cdot k)=\operatorname{Var}\Big(\sum_{i=1}^{d_k} q_ik_i\Big)=\sum_{i=1}^{d_k}\underbrace{\operatorname{Var}(q_ik_i)}_{=1}=d_k
+    \quad\Rightarrow\quad \operatorname{std}(q\cdot k)=\sqrt{d_k}$$
+  <p>With $d_k=128$, raw scores have a standard deviation around 11. Feed scores that large into softmax and it
+    saturates into an almost one-hot vector, and the gradient of a saturated softmax is ≈ 0, so learning stalls. Dividing by
+    $\sqrt{d_k}$ brings the variance back to 1, whatever the head size.</p>
+  <div class="demo">
+    <span class="demo-title">Saturation experiment</span>
+    <div class="controls">
+      <label>dₖ <input type="range" id="dkS" min="1" max="10" step="1" value="7"><output for="dkS"></output></label>
+      <label><input type="checkbox" id="dkScale"> divide by √dₖ</label>
+      <button class="btn" id="dkResample">🎲 resample</button>
+    </div>
+    <div class="two-col">
+      <div><h4>Distribution of 4000 random q·k scores</h4><canvas id="dkHist" height="220"></canvas></div>
+      <div><h4>Softmax of 8 sample scores</h4><div id="dkBars"></div>
+        <div class="stat-row"><div class="stat"><div class="label">max weight</div><div class="value" id="dkMax"></div></div>
+        <div class="stat"><div class="label">mean |∂softmax|</div><div class="value" id="dkGrad"></div></div></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ================================================================== -->
+<section>
+  <span class="section-num">06</span>
+  <h2 id="softmax">Softmax, up close</h2>
+  $$\operatorname{softmax}(s)_i=\frac{e^{s_i}}{\sum_j e^{s_j}},\qquad \frac{\partial p_i}{\partial s_j}=p_i(\delta_{ij}-p_j)$$
+  <div class="grid3">
+    <div class="card"><h4>Shift-invariant</h4><p class="small">$\operatorname{softmax}(s+c)=\operatorname{softmax}(s)$.
+      Implementations subtract $\max(s)$ first so $e^{s}$ never overflows.</p></div>
+    <div class="card"><h4>Exponential</h4><p class="small">A score gap of +1 means $e\approx2.7\times$ more weight, and +5 means 148×.
+      Small score differences become big weight differences.</p></div>
+    <div class="card"><h4>Masking-friendly</h4><p class="small">$e^{-\infty}=0$, so adding $-\infty$ to a score removes that key
+      completely while the rest still sum to 1.</p></div>
+  </div>
+  <div class="demo">
+    <span class="demo-title">Drag the scores</span>
+    <div class="two-col">
+      <div class="sm-sliders" id="smSliders"></div>
+      <div id="smBars"></div>
+    </div>
+    <div class="formula" id="smMath"></div>
+  </div>
+</section>
+
+<!-- ================================================================== -->
+<section>
+  <span class="section-num">07</span>
+  <h2 id="masking">Masking: causal &amp; padding</h2>
+  <p>A mask $M$ is added to the scores before softmax: 0 where attention is allowed, $-\infty$ where it is not.</p>
+  <div class="grid2">
+    <div class="card"><h3>Causal (look-ahead) mask</h3><p class="small">$M_{ij}=-\infty$ for $j>i$. A decoder can't peek at
+      future tokens. This is what lets one forward pass train all $n$ next-token predictions at once.</p></div>
+    <div class="card"><h3>Padding mask</h3><p class="small">Batches pad short sequences with <code>&lt;pad&gt;</code>. Masking
+      those key columns keeps real tokens from attending to junk.</p></div>
+  </div>
+  <div class="demo">
+    <span class="demo-title">Mask builder</span>
+    <div class="controls">
+      <label><input type="checkbox" id="mkCausal" checked> causal</label>
+      <label>padding tokens <input type="range" id="mkPad" min="0" max="3" value="1"><output for="mkPad"></output></label>
+      <label>sliding window <input type="range" id="mkWin" min="0" max="6" value="0"><output for="mkWin"></output></label>
+    </div>
+    <div class="mat-row" id="mkRow"></div>
+    <p class="caption">Left: the mask (hatched = −∞). Right: softmax of (scores + mask). Hatched entries are exactly 0, and every row still sums to 1.
+      A sliding window (Mistral, Gemma) also blocks keys more than $w$ positions back.</p>
+  </div>
+</section>
+
+<!-- ================================================================== -->
+<section>
+  <span class="section-num">08</span>
+  <h2 id="multihead">Multi-head attention</h2>
+  <p>One attention pattern per layer is limiting, because a token might need its subject, its previous word <i>and</i>
+    the closing bracket all at once. Multi-head attention splits $d$ into $h$ smaller subspaces, runs attention independently
+    in each, then concatenates the results:</p>
+  $$\text{head}_i=\text{Attention}(XW_Q^{(i)},XW_K^{(i)},XW_V^{(i)}),\qquad \text{MHA}(X)=\text{Concat}(\text{head}_1,\dots,\text{head}_h)\,W_O$$
+  <p>Each head has $d_k=d/h$, so the total cost and parameter count ($4d^2$) don't depend on $h$. More heads buy more
+    <i>diverse</i> patterns, each of lower dimension.</p>
+  <div class="demo">
+    <span class="demo-title">Split → attend → concat</span>
+    <div class="controls">
+      <span class="btn-group pill-tabs" id="mhH"><button class="btn" data-v="1">h = 1</button><button class="btn" data-v="2">h = 2</button><button class="btn active" data-v="4">h = 4</button><button class="btn" data-v="8">h = 8</button></span>
+      <button class="btn primary" id="mhPlay">▶ Animate</button>
+    </div>
+    <canvas id="mhCanvas" height="300"></canvas>
+  </div>
+  <h3 id="head-zoo">A zoo of real head behaviours</h3>
+  <p>Interpretability research has catalogued recurring head types in trained models. Below are idealized versions on the sentence
+    <i>"The cat sat on the mat . The cat"</i>:</p>
+  <div class="heads-grid" id="headZoo"></div>
+  <div class="callout tip"><b>Induction heads</b> (Olsson et al., 2022) are a two-head circuit. A previous-token head writes "the token before me was <i>The</i>"
+    into each position, and an induction head then searches for earlier positions whose <i>previous</i> token matches the current token and
+    copies what came next. After "…The cat sat… The", it predicts "cat". This circuit is believed to drive much of in-context learning.</div>
+</section>
+
+<!-- ================================================================== -->
+<section>
+  <span class="section-num">09</span>
+  <h2 id="cross">Cross-attention: two sequences talking</h2>
+  <p>In cross-attention the <b class="q">queries come from one sequence</b> (the decoder: the French being written) and the
+    <b class="k">keys/values from another</b> (the encoder: the English source). The attention matrix is then a <b>soft
+    alignment</b> between the two languages. The same mechanism lets image generators attend to text prompts, and lets
+    Whisper's decoder attend to audio frames.</p>
+  $$\text{CrossAttn}(X_\text{dec}, X_\text{enc})=\operatorname{softmax}\!\Big(\frac{(X_\text{dec}W_Q)(X_\text{enc}W_K)^\top}{\sqrt{d_k}}\Big)X_\text{enc}W_V$$
+  <div class="demo">
+    <span class="demo-title">Translation alignment</span>
+    <canvas id="crossCanvas" height="320"></canvas>
+    <p class="caption" id="crossNote">Hover a cell or a French word. Notice "assis" (sat) attending to "sat", and "le tapis" to "the mat". French word order
+      differs from English, so the pattern isn't a perfect diagonal.</p>
+  </div>
+</section>
+
+<!-- ================================================================== -->
+<section>
+  <span class="section-num">10</span>
+  <h2 id="efficient">The O(n²) problem and efficient attention</h2>
+  <p>The score matrix is $n\times n$ per head. Doubling the context quadruples attention compute and (naively)
+    memory:</p>
+  <div class="demo">
+    <span class="demo-title">Quadratic cost</span>
+    <div class="controls"><label>context n <input type="range" id="nCost" min="9" max="20" step="1" value="13"><output for="nCost"></output></label>
+      <label>heads <input type="number" id="nHeads" value="32"></label></div>
+    <div class="stat-row" id="nStats"></div>
+  </div>
+
+  <h3 id="flash">FlashAttention: never build the n×n matrix</h3>
+  <p>GPUs have tiny, fast on-chip SRAM (~20 MB) and large, slow HBM (80 GB+). Naive attention writes the full score matrix
+    to HBM and reads it back, which makes it <b>memory-bound</b>. FlashAttention (Dao et al., 2022) <b>tiles</b> Q, K and V into blocks that
+    fit in SRAM and uses an <b>online softmax</b> to combine the blocks exactly, without ever materializing $QK^\top$. The result is
+    identical, uses $O(n)$ memory, and runs 2–4× faster.</p>
+  $$m^{\text{new}}=\max(m, \tilde m),\quad \ell^{\text{new}}=e^{m-m^{\text{new}}}\ell + e^{\tilde m-m^{\text{new}}}\tilde\ell,\quad
+    O^{\text{new}}=\frac{e^{m-m^{\text{new}}}\ell\,O + e^{\tilde m-m^{\text{new}}}\tilde P\tilde V}{\ell^{\text{new}}}$$
+  <div class="demo">
+    <span class="demo-title">Tiling + online softmax</span>
+    <div class="controls"><button class="btn primary" id="faPlay">▶ Play</button><button class="btn" id="faStep">Step</button><button class="btn" id="faReset">Reset</button></div>
+    <canvas id="faCanvas" height="300"></canvas>
+    <div class="calc-box" id="faLog"></div>
+  </div>
+
+  <h3 id="mqa-gqa">MHA → GQA → MQA: shrinking the KV cache</h3>
+  <p>During generation, every layer caches K and V for every past token. With many heads that cache gets huge. Two fixes
+    <b>share</b> key/value heads between query heads:</p>
+  <div class="demo">
+    <span class="demo-title">Head sharing</span>
+    <div class="controls"><span class="btn-group pill-tabs" id="gqaPick"><button class="btn" data-v="mha">MHA (8 KV)</button><button class="btn active" data-v="gqa">GQA (2 KV)</button><button class="btn" data-v="mqa">MQA (1 KV)</button></span></div>
+    <canvas id="gqaCanvas" height="200"></canvas>
+    <p class="caption" id="gqaNote"></p>
+  </div>
+  <div class="table-wrap"><table class="data">
+    <tr><th>Technique</th><th>Idea</th><th>Used in</th></tr>
+    <tr><td>Sliding-window</td><td>Each token attends only to the last $w$ tokens. Stacking $L$ layers gives a receptive field of $L\cdot w$.</td><td>Mistral 7B, Gemma 2/3 (interleaved)</td></tr>
+    <tr><td>Sparse / global+local</td><td>A few global tokens see everything; the rest use local windows.</td><td>Longformer, BigBird</td></tr>
+    <tr><td>Multi-head latent (MLA)</td><td>Compress K/V into a small latent vector per token, then decompress per head.</td><td>DeepSeek-V2/V3</td></tr>
+    <tr><td>Linear attention / SSM hybrids</td><td>Replace softmax with a kernel so cost becomes $O(n)$; often mixed with full-attention layers.</td><td>Mamba hybrids, RWKV, Jamba</td></tr>
+    <tr><td>Attention sinks</td><td>Models dump surplus attention on the first token. Keeping it in the cache stabilizes streaming.</td><td>StreamingLLM</td></tr>
+    <tr><td>PagedAttention</td><td>Store the KV cache in fixed-size pages, like OS virtual memory.</td><td>vLLM (see <a href="generative.html#vllm">serving</a>)</td></tr>
+  </table></div>
+
+  <div class="callout"><b>Cheat sheet</b>
+    Attention = similarity (QKᵀ) → scale (√dₖ) → mask (M) → normalize (softmax) → aggregate (·V) → mix heads (W_O).
+    Cost $O(n^2d)$ compute, $O(n)$ memory with FlashAttention, KV cache $2Ln_\text{kv}d_k$ numbers per token.</div>
+
+
+</section>
+<section class="field-notes">
+  <span class="section-num">11</span>
+  <h2 id="attn-field-notes">Field notes: limits, capacity, tricks &amp; stories</h2>
+  <div class="notes-grid">
+    <div class="note-card limit"><h4><span class="icon r">⚠</span>Limitations of attention</h4><ul>
+      <li><b>Quadratic cost</b> in sequence length for compute. FlashAttention fixes the memory but not the FLOPs.</li>
+      <li><b>Attention weights are not explanations.</b> High weight on a token doesn't prove the model "used" it (Jain &amp; Wallace, 2019, "Attention is not Explanation"). The value norms and later layers matter too.</li>
+      <li><b>Dilution over long contexts.</b> Softmax spreads probability over every key. With 100k keys the relevant few must out-score all the rest, which gets harder as context grows.</li>
+      <li><b>Forced to attend somewhere.</b> Weights must sum to 1, so heads with nothing to do create <i>attention sinks</i> and massive activations. Some research adds an "attend to nothing" option (softmax-plus-one, gated attention).</li>
+      <li><b>Numerics.</b> $e^{s}$ overflows FP16 quickly, which is why kernels subtract the row max. Large logits also make training unstable.</li>
+      <li><b>Memory-bound decoding.</b> At generation time attention reads the whole KV cache for every new token, so long-context serving is limited by bandwidth and cache size, not FLOPs.</li>
+    </ul></div>
+    <div class="note-card tip"><h4><span class="icon o">✦</span>Tips &amp; tricks</h4><ul>
+      <li>Use the fused kernel: <code>torch.nn.functional.scaled_dot_product_attention</code> dispatches to FlashAttention or memory-efficient kernels automatically.</li>
+      <li><b>Masks are the #1 bug source.</b> Check causal off-by-one errors, broadcasting shapes ($B\times h\times n\times n$), and <b>left padding</b> for batched generation so the newest tokens line up.</li>
+      <li>Use a large finite negative (e.g. <code>torch.finfo(dtype).min</code>) instead of <code>-inf</code> when a fully masked row is possible, to avoid NaNs.</li>
+      <li><b>QK-LayerNorm</b> stabilizes large models and high learning rates (used in ViT-22B and several LLMs).</li>
+      <li>For long context, <b>raise the RoPE base</b> (Llama 3 uses θ = 500 000) and fine-tune on long documents. Interleave sliding-window and global layers to save cache.</li>
+      <li>Choose <b>GQA</b> for anything inference-heavy: almost MHA quality at a fraction of the KV memory.</li>
+      <li>When visualizing heads, multiply attention weights by ‖v‖ ("attention × value norm"). It's far more faithful than raw weights.</li>
+      <li>For streaming chat, keep the first few tokens (the <b>sinks</b>) plus a recent window in the cache (StreamingLLM).</li>
+    </ul></div>
+    <div class="note-card cap"><h4><span class="icon q">▦</span>Attention capacity math</h4><ul>
+      <li>Attention FLOPs per layer ≈ $4n^2d$ (for $QK^\top$ and $AV$), against ≈ $24nd^2$ for the projections and MLP. Attention dominates once $n \gtrsim 6d$, e.g. beyond ~25k tokens for $d=4096$.</li>
+      <li>Naive score memory: $h\cdot n^2\cdot 2$ bytes per layer. With 32 heads at 32k tokens that's 64 GB, which is impossible without FlashAttention.</li>
+      <li>KV cache per token: $2Ln_\text{kv}d_k\cdot$bytes. Use the planner below to see how many concurrent long-context users fit on a GPU.</li>
+    </ul></div>
+  </div>
+  <div class="demo">
+    <span class="demo-title">KV-cache capacity planner</span>
+    <div data-cap="kv"></div>
+    <p class="caption">Defaults are Llama-3 8B. For an 80 GB GPU running it in BF16, ~16 GB goes to weights, leaving ~55–60 GB for KV. Try FP8 KV, or set KV heads = query heads to see what MHA would cost.</p>
+  </div>
+
+  <h3 id="attn-anecdotes">Anecdotes</h3>
+  <div class="anecdotes">
+    <div class="anecdote"><span class="year">2014</span><h5>Attention was born to fix translation</h5>Bahdanau, Cho &amp; Bengio added "soft alignment" to RNN translators because squeezing a whole sentence into one vector
+      failed on long inputs. Three years later the Transformer kept the attention and threw away the RNN.</div>
+    <div class="anecdote"><span class="year">2019</span><h5>"One Write-Head is All You Need"</h5>Noam Shazeer, a co-author of the Transformer paper, proposed multi-query attention in a short paper with a playful title.
+      It was a niche idea until long-context serving made KV memory the bottleneck. Its generalization, GQA, is now in most open LLMs.</div>
+    <div class="anecdote"><span class="year">2022</span><h5>The PhD-student kernel that changed everything</h5>FlashAttention, from Tri Dao and colleagues at Stanford, made attention IO-aware. It changed no maths, only the order of
+      reads and writes, and gave 2–4× speed-ups. Within a year it was the default in virtually every training stack.</div>
+    <div class="anecdote"><span class="year">2022</span><h5>A bump in the loss curve</h5>Anthropic researchers noticed a small, sudden drop in training loss early in training. It coincided with the formation of
+      <b>induction heads</b> and a jump in in-context learning ability: a mechanistic "phase change" visible in the training curve.</div>
+    <div class="anecdote"><span class="year">2023</span><h5>Why the first token matters so much</h5>Engineers found that evicting the oldest tokens from the KV cache made models collapse into gibberish, even though those tokens
+      were semantically irrelevant. The culprit was <b>attention sinks</b>. Keeping just 4 initial tokens fixed it (StreamingLLM).</div>
+  </div>
+
+  <h3 id="attn-faq">Deeper questions (FAQ)</h3>
+  <div class="faq">
+    <details><summary>Why softmax and not something else?</summary><p>Softmax gives non-negative weights that sum to 1 (an average), is differentiable,
+      and its exponential sharpness lets small score differences become decisive. Alternatives exist. <b>Sigmoid attention</b> scores each key independently and
+      can match softmax with the right bias. <b>Linear attention</b> drops the exponential to get $O(n)$ cost, but usually loses some recall ability.</p></details>
+    <details><summary>Why many small heads instead of one big one?</summary><p>One head yields one attention distribution per token, a single "question" per layer.
+      $h$ heads ask $h$ different questions at the same parameter cost. In practice some heads become redundant: many can be pruned after training with little loss (Michel et al., 2019, "Are Sixteen Heads Really Better than One?").</p></details>
+    <details><summary>Is the √dₖ scaling still needed with QK-norm?</summary><p>QK-norm fixes the norms of q and k, so the dot product is bounded by $d_k$. Models then often
+      use a learned temperature (scale) instead of the fixed $1/\sqrt{d_k}$. The goal is the same: keep logits in a range where softmax neither saturates nor stays flat.</p></details>
+    <details><summary>How does attention "know" token order with RoPE but no added position vector?</summary><p>RoPE rotates q and k by angles proportional to their positions, so
+      $q_m\cdot k_n$ depends on $m-n$. Order enters <i>only</i> through attention scores. The values carry no position, and that's fine: what matters is <i>who attends to whom</i>.</p></details>
+    <details><summary>What does attention cost during training versus inference?</summary><p>Training processes the whole sequence in parallel: the $n\times n$ scores per head are computed in tiles and are compute-bound.
+      Inference prefill is the same. Decode adds one query row per step against $n$ cached keys: $O(n)$ FLOPs but $O(n)$ <i>bytes read</i> per step, so it's memory-bound.</p></details>
+  </div>
+
+  <div class="nextprev">
+    <a href="architecture.html"><small>Previous</small>← Architecture</a>
+    <a class="next" href="generative.html"><small>Next</small>Audio · Image · Video →</a>
+  </div>
+</section>
+
+</main>
+</div>
+</body>
+</html>

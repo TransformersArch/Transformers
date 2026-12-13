@@ -1,0 +1,119 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Transformers, Visually — an interactive field guide</title>
+<link rel="icon" type="image/svg+xml" href="assets/favicon.svg">
+<link rel="canonical" href="https://transformersarch.github.io/">
+<meta name="theme-color" content="#070b14">
+<meta property="og:type" content="website"><meta property="og:url" content="https://transformersarch.github.io/"><meta property="og:title" content="Transformers, Visually — an interactive field guide">
+<meta property="og:description" content="Interactive, animated deep dives into Transformers: attention, multimodal generation, fine-tuning, distillation, quantization and V-JEPA."><meta name="twitter:card" content="summary">
+<meta name="description" content="An interactive, animated, deep-dive explanation of the Transformer architecture, attention, multimodal generation (audio, image, video), fine-tuning, distillation, quantization and V-JEPA.">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&family=JetBrains+Mono:wght@400;500;700&display=swap">
+<link rel="stylesheet" href="assets/css/style.css">
+<script defer src="assets/js/common.js"></script>
+<script defer src="assets/js/home.js"></script>
+<style>
+  .hero-wrap { position: relative; }
+  #heroCanvas { width: 100%; height: 300px; display: block; margin-top: 1.5rem; border-radius: 18px; background: radial-gradient(100% 140% at 50% 0%, #111a30, #070b14); border: 1px solid var(--line); }
+  .path { max-width: 1180px; margin: 0 auto; padding: 1rem clamp(1rem, 4vw, 3rem) 3rem; }
+  .path ol { counter-reset: s; list-style: none; padding: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: .8rem; }
+  .path li { counter-increment: s; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: .9rem 1rem; font-size: .92rem; color: var(--muted); }
+  .path li::before { content: counter(s, decimal-leading-zero); display: block; font: 700 .8rem var(--mono); color: var(--k); margin-bottom: .2rem; }
+  .path li b { color: var(--text); display: block; }
+  .glance { max-width: 1180px; margin: 0 auto; padding: 0 clamp(1rem, 4vw, 3rem) 3rem; }
+</style>
+</head>
+<body>
+
+<header class="hero hero-wrap">
+  <div class="eyebrow">An interactive field guide</div>
+  <h1>Understand <span class="grad-text">Transformers</span><br>by seeing every number move.</h1>
+  <p class="lead">From the first token embedding to diffusion transformers that make video, from LoRA and
+    quantization to V-JEPA world models. Each idea comes with an animation, the real maths worked out with
+    real numbers, and widgets you can play with.</p>
+  <div class="btn-group">
+    <a class="btn primary" href="architecture.html">Start with the architecture →</a>
+    <a class="btn" href="attention.html">Jump to attention</a>
+  </div>
+  <canvas id="heroCanvas" aria-label="Animated attention between the words of a sentence"></canvas>
+  <p class="muted small center">Live: the word in <span class="q">amber</span> is the <i>query</i>. Arc thickness is how much attention it pays to every other word. The pronoun "it" resolves to "animal".</p>
+</header>
+
+<section class="feature-grid">
+  <a class="feature reveal" href="architecture.html">
+    <canvas data-mini="arch"></canvas>
+    <span class="num">01</span>
+    <h3>The complete architecture</h3>
+    <p>Tokenization (with a live BPE trainer), embeddings, positional encodings (sinusoidal and RoPE), residual
+      streams, LayerNorm, feed-forward networks, the decoder, sampling, the KV cache, and a parameter calculator.</p>
+    <span class="go">Explore the blocks →</span>
+  </a>
+  <a class="feature reveal" href="attention.html">
+    <canvas data-mini="attn"></canvas>
+    <span class="num">02</span>
+    <h3>Attention, all the way down</h3>
+    <p>Q, K and V built from scratch, a matrix-by-matrix calculator you can step through, why we divide by √dₖ,
+      causal masks, multi-head attention, cross-attention, FlashAttention, MQA/GQA and sliding windows, with several worked examples.</p>
+    <span class="go">Do the maths →</span>
+  </a>
+  <a class="feature reveal" href="generative.html">
+    <canvas data-mini="gen"></canvas>
+    <span class="num">03</span>
+    <h3>Audio, image &amp; video generation</h3>
+    <p>ViT patches, vision-language models, diffusion and flow matching, DiT, latent spaces, spectrograms,
+      neural codecs with RVQ, spacetime patches for video, and how vLLM serves all of it fast.</p>
+    <span class="go">Watch noise become data →</span>
+  </a>
+  <a class="feature reveal" href="training.html">
+    <canvas data-mini="train"></canvas>
+    <span class="num">04</span>
+    <h3>Fine-tuning, distillation, quantization</h3>
+    <p>Full fine-tuning memory, LoRA/QLoRA/DoRA, RLHF/DPO/GRPO, teacher→student distillation with temperature,
+      number formats bit by bit, and GPTQ, AWQ, SmoothQuant and FP8.</p>
+    <span class="go">Shrink a model →</span>
+  </a>
+  <a class="feature reveal" href="vjepa.html">
+    <canvas data-mini="jepa"></canvas>
+    <span class="num">05</span>
+    <h3>V-JEPA in full detail</h3>
+    <p>Why you should predict in latent space and not in pixels, tubelets, multi-block masking, the predictor,
+      the EMA target encoder, collapse, attentive probing, V-JEPA 2 and action-conditioned planning.</p>
+    <span class="go">Predict the unseen →</span>
+  </a>
+</section>
+
+<section class="path reveal">
+  <h2>Suggested learning path</h2>
+  <ol>
+    <li><b>Tokens &amp; vectors</b>Text becomes integers, and integers become vectors.</li>
+    <li><b>Attention</b>Each vector looks at every other vector and borrows information.</li>
+    <li><b>The block</b>Attention + MLP + residual + norm, stacked N times.</li>
+    <li><b>Generation</b>Predict the next token, sample it, feed it back in, repeat.</li>
+    <li><b>Other modalities</b>Patches, spectrogram frames and codec codes are just more tokens.</li>
+    <li><b>Adaptation</b>Make a model specialised, smaller and cheaper to run.</li>
+    <li><b>World models</b>Learn by predicting representations, not pixels.</li>
+  </ol>
+</section>
+
+<section class="glance reveal">
+  <h2>The whole Transformer in one equation block</h2>
+  <div class="card">
+  <p class="muted">For a sequence of $n$ tokens, a decoder-only (GPT-style) pre-norm Transformer computes:</p>
+  $$\begin{aligned}
+  X^{(0)} &= E[\text{tokens}] + P \quad\in\mathbb{R}^{n\times d}\\
+  \tilde X^{(\ell)} &= X^{(\ell-1)} + \text{MHA}\big(\text{LN}(X^{(\ell-1)})\big)\\
+  X^{(\ell)} &= \tilde X^{(\ell)} + \text{FFN}\big(\text{LN}(\tilde X^{(\ell)})\big), \qquad \ell=1..L\\
+  p(x_{t+1}\mid x_{\le t}) &= \operatorname{softmax}\big(\text{LN}(X^{(L)})_t\, W_U\big)
+  \end{aligned}$$
+  <p class="muted">with $\text{Attention}(Q,K,V)=\operatorname{softmax}\!\big(\tfrac{QK^\top}{\sqrt{d_k}}+M\big)V$. Every page of this
+    guide unpacks one piece of these four lines.</p>
+  </div>
+</section>
+
+</body>
+</html>

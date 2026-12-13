@@ -1,0 +1,382 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>V-JEPA in Detail — Transformers, Visually</title>
+<link rel="icon" type="image/svg+xml" href="assets/favicon.svg">
+<link rel="canonical" href="https://transformersarch.github.io/vjepa.html">
+<meta name="theme-color" content="#070b14">
+<meta property="og:type" content="website"><meta property="og:url" content="https://transformersarch.github.io/vjepa.html"><meta property="og:title" content="V-JEPA in Detail — Transformers, Visually">
+<meta property="og:description" content="Interactive, animated deep dives into Transformers: attention, multimodal generation, fine-tuning, distillation, quantization and V-JEPA."><meta name="twitter:card" content="summary">
+<meta name="description" content="Interactive, animated deep dives into Transformers: attention, multimodal generation, fine-tuning, distillation, quantization and V-JEPA.">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&family=JetBrains+Mono:wght@400;500;700&display=swap">
+<link rel="stylesheet" href="assets/css/style.css">
+<script defer src="assets/js/capacity.js"></script>
+<script defer src="assets/js/common.js"></script>
+<script defer src="assets/js/vjepa.js"></script>
+<style>
+  #paradigmSvg { width: 100%; height: auto; }
+  #trainCanvas { width: 100%; }
+  .why-grid canvas { width: 100%; }
+</style>
+</head>
+<body>
+
+<header class="hero">
+  <div class="eyebrow">Part 5 · Self-supervised world models</div>
+  <h1><span class="grad-text">V-JEPA</span>: learning by predicting<br>what you <i>can't</i> see, in latent space</h1>
+  <p class="lead">Video Joint-Embedding Predictive Architecture (Bardes, Garrido, Ponce, Chen, Rabbat, LeCun, Assran, Ballas; Meta AI, 2024) learns
+    visual representations from unlabeled video with a single objective: <b>predict the representation of masked spacetime regions from the
+    visible ones</b>. No pixels are reconstructed, no text is used, and there are no negative pairs or hand-crafted augmentations. Its successor V-JEPA 2 (2025) scales this up and
+    plugs the learned world model into robot planning.</p>
+</header>
+
+<div class="layout">
+<aside class="toc"></aside>
+<main class="content">
+
+<!-- =============================================================== -->
+<section>
+  <span class="section-num">01</span>
+  <h2 id="motivation">The motivation: how should a machine learn from video?</h2>
+  <p>Children learn intuitive physics (object permanence, gravity, solidity) mostly by <b>watching</b>, long before language. Yann LeCun's
+    2022 position paper <i>"A Path Towards Autonomous Machine Intelligence"</i> argues that machines should do the same: learn a <b>world model</b>
+    that predicts how the world evolves. But <b>predict what, exactly?</b></p>
+  <p>Video is full of details that are <b>inherently unpredictable</b>: the exact flicker of leaves, sensor noise, the texture of water.
+    A model trained to predict <i>pixels</i> must spend capacity on all of it, and when it can't (because the future is uncertain), it
+    predicts a blurry average. JEPA's answer is to predict in an <b>abstract representation space</b> where unpredictable details can be thrown away.</p>
+
+  <div class="demo">
+    <span class="demo-title">Why not predict pixels?</span>
+    <div class="controls"><label>unpredictable detail (leaf flicker / noise) <input type="range" id="whyN" min="0" max="1" step="0.05" value="0.6"><output for="whyN"></output></label></div>
+    <div class="grid3 why-grid">
+      <div><h4>True next frame</h4><canvas id="whyTrue" height="160"></canvas></div>
+      <div><h4>Best pixel prediction (MSE)</h4><canvas id="whyPix" height="160"></canvas></div>
+      <div><h4>What a latent predictor needs</h4><canvas id="whyLat" height="160"></canvas></div>
+    </div>
+    <div id="whyBars" style="margin-top:1rem"></div>
+    <p class="caption">The ball's motion is predictable. The flickering texture isn't: it's a fresh random sample every frame. The MSE-optimal pixel
+      prediction is the <b>average</b> over all possible futures, which is a blur. Most of its remaining error comes from the noise it can never predict, and its gradients chase that
+      noise. In representation space the encoder is free to encode "ball at (x, y), textured region here" and drop the unpredictable specifics.</p>
+  </div>
+</section>
+
+<!-- =============================================================== -->
+<section>
+  <span class="section-num">02</span>
+  <h2 id="paradigms">Three families of self-supervised learning</h2>
+  <p>Given two related pieces of data $x$ (context) and $y$ (e.g. the masked part, or the future), there are three ways to build a
+    learning signal:</p>
+  <div class="demo">
+    <span class="demo-title">Architectures compared</span>
+    <div class="pill-tabs" id="parPick"><button class="btn" data-v="gen">Generative (MAE / VideoMAE)</button><button class="btn" data-v="jea">Joint-Embedding (contrastive / DINO)</button><button class="btn" data-v="jepa">JEPA (I-JEPA / V-JEPA)</button></div>
+    <svg id="paradigmSvg" viewBox="0 0 760 260"></svg>
+    <div class="step-explain" id="parNote"></div>
+  </div>
+  <div class="table-wrap"><table class="data">
+    <tr><th></th><th>Generative</th><th>Joint-embedding (invariance)</th><th>JEPA</th></tr>
+    <tr><td>Predicts</td><td>pixels / tokens of $y$</td><td>nothing; makes $s_x \approx s_y$</td><td>representation $s_y$ from $s_x$</td></tr>
+    <tr><td>Needs augmentations?</td><td>no</td><td><b>yes</b>, hand-crafted (crops, colour jitter)</td><td>no, only masking</td></tr>
+    <tr><td>Collapse risk</td><td>none</td><td>high (needs negatives / centering / variance reg.)</td><td>yes, handled by EMA + stop-grad + predictor</td></tr>
+    <tr><td>Wastes capacity on details?</td><td><b>yes</b></td><td>no</td><td>no</td></tr>
+    <tr><td>Features good for frozen eval?</td><td>weaker (often needs fine-tuning)</td><td>strong for semantics, weaker for motion</td><td>strong for both appearance and motion</td></tr>
+  </table></div>
+  <p>JEPA can be read as an <b>energy-based model</b>: the energy $E(x,y)=\|P_\phi(E_\theta(x),\Delta_y)-\bar E(y)\|_1$ is low when $y$ is a
+    plausible completion of $x$. Training lowers the energy of real (context, target) pairs. Collapse is what happens when the energy goes flat everywhere.</p>
+</section>
+
+<!-- =============================================================== -->
+<section>
+  <span class="section-num">03</span>
+  <h2 id="architecture">V-JEPA architecture, component by component</h2>
+  <div class="grid2">
+    <div class="card"><h3>① Tubelet tokenizer</h3><p class="small">A clip of <b>16 frames</b> at 224×224 (sampled with temporal stride 4) is cut
+      into <b>tubelets</b> of 2×16×16 (time × height × width), giving $8\times14\times14 = 1568$ tokens. Each tubelet is linearly projected (a 3D conv with
+      kernel = stride = tubelet size) to width $d$, and 3D sin-cos position embeddings are added.</p></div>
+    <div class="card"><h3>② Context encoder $E_\theta$ (x-encoder)</h3><p class="small">A standard ViT (ViT-L/16 with 300M or ViT-H/16 with 630M parameters) that processes
+      <b>only the visible tokens</b>, about 10% of them. Masked tokens are <i>dropped</i>, not replaced, so encoding is very cheap.</p></div>
+    <div class="card"><h3>③ Predictor $P_\phi$</h3><p class="small">A <b>narrow</b> ViT (12 blocks, width 384). Input: the context-encoder outputs plus
+      one <b>learnable mask token</b> per target position, each carrying the 3D position embedding of the location it must predict. Output:
+      a predicted representation for each masked token.</p></div>
+    <div class="card"><h3>④ Target encoder $\bar E_{\bar\theta}$ (y-encoder)</h3><p class="small">Same architecture as $E_\theta$, but its weights are an
+      <b>exponential moving average</b> of $\theta$ and get no gradient (stop-grad). It sees the <b>full, unmasked</b> clip. Its outputs at the
+      masked positions are the regression targets.</p></div>
+  </div>
+
+  <h3 id="objective">The objective</h3>
+  <p>Let $x$ be the visible tokens, $y$ the full clip, $M$ the set of masked token positions and $\Delta_y$ their positions. V-JEPA minimizes an <b>L1</b> regression in representation space:</p>
+  $$\boxed{\;\min_{\theta,\phi}\;\frac{1}{|M|}\sum_{i\in M}\Big\|\,P_\phi\big(E_\theta(x),\,\Delta_y\big)_i-\operatorname{sg}\big(\bar E_{\bar\theta}(y)\big)_i\Big\|_1\;}$$
+  $$\bar\theta\;\leftarrow\;\tau\,\bar\theta+(1-\tau)\,\theta,\qquad \tau:\;0.998\rightarrow1.0\ \text{(cosine/linear schedule over training)}$$
+  <div class="callout idea"><b>Why L1 instead of L2?</b> The authors found L1 more stable. It's also less dominated by a few large-error
+    tokens, which matters when some regions are genuinely hard to predict.</div>
+
+  <h3 id="stepper-title">One training step, animated</h3>
+  <div class="demo">
+    <span class="demo-title">V-JEPA forward &amp; backward pass</span>
+    <div id="trainStepper"></div>
+    <canvas id="trainCanvas" height="380"></canvas>
+  </div>
+</section>
+
+<!-- =============================================================== -->
+<section>
+  <span class="section-num">04</span>
+  <h2 id="masking">Masking: the heart of the method</h2>
+  <p>What you hide defines the prediction task. V-JEPA uses <b>multi-block masking</b>: sample several spatial rectangles and extend each one
+    through <b>the entire time axis</b> (a "tube"). The union gives a masking ratio of about <b>90%</b>. Two strategies are mixed:</p>
+  <ul>
+    <li><b>Short-range masks:</b> the union of 8 random blocks, each covering ~15% of the frame.</li>
+    <li><b>Long-range masks:</b> the union of 2 random blocks, each covering ~70% of the frame.</li>
+    <li>Aspect ratios are sampled in (0.75, 1.5).</li>
+  </ul>
+  <div class="demo">
+    <span class="demo-title">Mask lab</span>
+    <div class="controls">
+      <span class="btn-group pill-tabs" id="maskPick"><button class="btn" data-v="short">short-range (8 × 15%)</button><button class="btn" data-v="long">long-range (2 × 70%)</button>
+        <button class="btn" data-v="random">random tubes (VideoMAE-style)</button><button class="btn" data-v="frame">random frames ✗</button></span>
+      <button class="btn" id="maskNew">🎲 resample</button>
+      <label><input type="checkbox" id="maskPlay" checked> play video</label>
+    </div>
+    <canvas id="maskCanvas" height="300"></canvas>
+    <div class="stat-row" id="maskStats"></div>
+    <p class="caption" id="maskNote"></p>
+  </div>
+  <div class="grid2">
+    <div class="card"><h4>Why extend masks through time?</h4><p class="small">Adjacent video frames are almost identical. If a patch is hidden in frame
+      $t$ but visible in frame $t+1$, the model can just <b>copy</b> it, and the task becomes trivial. Tube masks remove that shortcut and force the model
+      to reason about <i>what</i> is in the region and how it moves.</p></div>
+    <div class="card"><h4>Why such a high ratio?</h4><p class="small">Video is extremely redundant. At 90% masking the remaining 10% (~157 tokens) is just enough
+      context to make prediction possible but non-trivial. As a bonus, the encoder only processes 10% of the tokens, so attention costs ~1% of the full clip.</p></div>
+  </div>
+</section>
+
+<!-- =============================================================== -->
+<section>
+  <span class="section-num">05</span>
+  <h2 id="collapse">Collapse, EMA &amp; stop-gradient</h2>
+  <p>A loss of the form $\|f(x)-g(y)\|$ has a trivial minimum: map <b>every input to the same constant vector</b>. The loss is exactly 0 and the
+    representation is useless. This is <b>representation collapse</b>. Contrastive methods prevent it with negative pairs, and VICReg with explicit variance and
+    covariance terms. V-JEPA follows BYOL / I-JEPA and relies on an <b>architectural asymmetry</b>:</p>
+  <ol>
+    <li><b>Stop-gradient on the target:</b> the targets are treated as constants, so the loss can't push the target encoder towards a constant.</li>
+    <li><b>EMA target encoder:</b> the target weights lag behind the online weights and change slowly. They provide stable, gradually improving targets.</li>
+    <li><b>A predictor:</b> the context encoder isn't asked to <i>equal</i> the targets, only to be <i>predictive</i> of them through $P_\phi$.</li>
+  </ol>
+  <p>Theoretical analyses (e.g. Tian et al., 2021, on BYOL/SimSiam dynamics) suggest the predictor and EMA together steer learning towards
+    informative directions. Empirically V-JEPA trains without collapse. Partial <i>dimensional</i> collapse, where only a few feature directions get used,
+    is still an active research topic in all non-contrastive methods.</p>
+  <div class="demo">
+    <span class="demo-title">How an EMA target tracks the online encoder</span>
+    <div class="controls"><label>momentum τ <input type="range" id="emaT" min="0.8" max="0.999" step="0.001" value="0.99"><output for="emaT"></output></label>
+      <button class="btn" id="emaNew">🎲 new trajectory</button></div>
+    <canvas id="emaCanvas" height="220"></canvas>
+    <p class="caption">The jagged <span class="o">green</span> line is one online weight during noisy SGD. The <span class="v">violet</span> line is its EMA target,
+      $\bar\theta_t=\tau\bar\theta_{t-1}+(1-\tau)\theta_t$, which effectively averages the last $\approx 1/(1-\tau)$ steps. With τ = 0.998 that's ~500 steps:
+      a smooth, slowly improving "teacher" that the online network chases.</p>
+  </div>
+</section>
+
+<!-- =============================================================== -->
+<section>
+  <span class="section-num">06</span>
+  <h2 id="numbers">The numbers: tokens, compute, hyper-parameters</h2>
+  <div class="demo">
+    <span class="demo-title">Token &amp; compute calculator</span>
+    <div class="controls">
+      <label>frames <input type="number" id="vjF" value="16"></label>
+      <label>resolution <input type="number" id="vjR" value="224"></label>
+      <label>tubelet t <input type="number" id="vjTt" value="2"></label>
+      <label>patch p <input type="number" id="vjP" value="16"></label>
+      <label>mask ratio <input type="range" id="vjM" min="0.5" max="0.95" step="0.01" value="0.9"><output for="vjM"></output></label>
+    </div>
+    <div class="stat-row" id="vjStats"></div>
+  </div>
+  <div class="table-wrap"><table class="data">
+    <tr><th>Setting (V-JEPA, 2024)</th><th>Value</th></tr>
+    <tr><td>Pre-training data</td><td>VideoMix2M ≈ 2M videos (Kinetics-400/600/700, Something-Something-v2, HowTo100M). No labels, no text.</td></tr>
+    <tr><td>Encoders</td><td>ViT-L/16, ViT-H/16 (224 px), ViT-H/16 (384 px)</td></tr>
+    <tr><td>Predictor</td><td>ViT with 12 blocks, width 384</td></tr>
+    <tr><td>Clip</td><td>16 frames, temporal stride 4, tubelet 2×16×16</td></tr>
+    <tr><td>Masking</td><td>multi-block (short 8×0.15 + long 2×0.7), ≈90% ratio</td></tr>
+    <tr><td>Loss</td><td>L1 in feature space, on masked tokens only</td></tr>
+    <tr><td>Optimizer</td><td>AdamW, large batch (≈3072), ~90k iterations, EMA momentum 0.998 → 1.0</td></tr>
+  </table></div>
+  <p class="small muted">Values summarize the paper's reported setup. Consult the paper and the official <code>facebookresearch/jepa</code> repository for exact configs.</p>
+
+  <h3 id="pseudocode">Training loop in PyTorch-style pseudocode</h3>
+<pre><code><span class="muted"># x_enc: ViT context encoder (trainable) · y_enc: EMA copy (no grad) · pred: narrow ViT predictor</span>
+for video in loader:                                   <span class="muted"># video: [B, 3, 16, 224, 224]</span>
+    tokens = patch_embed_3d(video) + pos_3d             <span class="muted"># [B, 1568, D]  (8×14×14 tubelets)</span>
+    ctx_idx, tgt_idx = sample_multiblock_masks()        <span class="muted"># ~10% visible, ~90% masked (tubes)</span>
+
+    with torch.no_grad():
+        targets = y_enc(tokens)                         <span class="muted"># full clip, no masking</span>
+        targets = F.layer_norm(targets, targets.shape[-1:])
+        targets = gather(targets, tgt_idx)              <span class="muted"># [B, |M|, D]</span>
+
+    ctx = x_enc(gather(tokens, ctx_idx))                <span class="muted"># encoder sees only visible tokens</span>
+    queries = mask_token.expand(B, len(tgt_idx), -1) + pos_3d[tgt_idx]
+    preds = pred(ctx, queries, ctx_idx, tgt_idx)        <span class="muted"># [B, |M|, D]</span>
+
+    loss = (preds - targets).abs().mean()               <span class="muted"># L1 in representation space</span>
+    loss.backward(); opt.step(); opt.zero_grad()
+
+    with torch.no_grad():                               <span class="muted"># EMA update of the target encoder</span>
+        for p_t, p_o in zip(y_enc.parameters(), x_enc.parameters()):
+            p_t.mul_(tau).add_(p_o, alpha=1 - tau)
+    tau = momentum_schedule.next()                      <span class="muted"># 0.998 → 1.0</span></code></pre>
+</section>
+
+<!-- =============================================================== -->
+<section>
+  <span class="section-num">07</span>
+  <h2 id="evaluation">Evaluation: frozen backbones &amp; attentive probing</h2>
+  <p>The point of self-supervised features is to reuse them <b>without fine-tuning</b>. V-JEPA freezes the encoder and trains only a light
+    <b>attentive probe</b> per task. A single cross-attention layer with a <b>learnable query token</b> pools the 1568 patch features into one vector, and a linear
+    classifier sits on top. Average pooling works poorly for masked-modelling features because the information is spread unevenly across tokens.
+    Cross-attention learns <i>where</i> to look.</p>
+  $$z = \operatorname{softmax}\!\Big(\frac{q\,(HW_K)^\top}{\sqrt{d}}\Big)(HW_V),\qquad \hat y = \operatorname{Linear}(z),\qquad H=\bar E(\text{video})\ \text{frozen}$$
+  <div class="demo">
+    <span class="demo-title">Attentive probe</span>
+    <div class="controls"><span class="btn-group pill-tabs" id="probePick"><button class="btn" data-v="motion">task: "moving something left→right" (SSv2-like)</button><button class="btn" data-v="appear">task: "what object?" (appearance)</button></span></div>
+    <canvas id="probeCanvas" height="260"></canvas>
+    <p class="caption" id="probeNote"></p>
+  </div>
+  <h3 id="results">Headline results (V-JEPA, 2024)</h3>
+  <p>From the paper's abstract: the largest model, a <b>ViT-H/16 trained only on video</b>, reaches <b>81.9%</b> on Kinetics-400, <b>72.2%</b> on
+    Something-Something-v2 and <b>77.9%</b> on ImageNet-1K, all with a <b>frozen backbone</b> and attentive probes. The paper's main findings:</p>
+  <div class="grid2">
+    <div class="card"><h4>Feature prediction beats pixel prediction</h4><p class="small">Under identical setups, predicting features gave better frozen evaluation
+      than predicting pixels, especially on motion-centric tasks like SSv2.</p></div>
+    <div class="card"><h4>Strong on motion</h4><p class="small">Image-pretrained models (DINOv2, OpenCLIP) excel at appearance but lag on SSv2-style temporal
+      reasoning. V-JEPA closes much of that gap without any image or text data.</p></div>
+    <div class="card"><h4>Label efficient</h4><p class="small">When probes are trained on only a few percent of the labels, V-JEPA degrades less than pixel-reconstruction
+      baselines.</p></div>
+    <div class="card"><h4>Efficient pre-training</h4><p class="small">Encoding only ~10% of tokens, with no pixel decoder, gives shorter training schedules than VideoMAE-style
+      methods at comparable or better quality.</p></div>
+  </div>
+</section>
+
+<!-- =============================================================== -->
+<section>
+  <span class="section-num">08</span>
+  <h2 id="vjepa2">V-JEPA 2: from representations to a world model you can plan with</h2>
+  <p>V-JEPA 2 (Assran et al., Meta, 2025) keeps the same objective and scales it, then adds action conditioning:</p>
+  <div class="grid2">
+    <div class="card"><h4>Scale</h4><p class="small">Over <b>1 million hours</b> of internet video plus images, encoders up to <b>ViT-g (~1B parameters)</b>, 3D-RoPE
+      positions, and a progressive-resolution schedule (short low-res clips first, then longer and higher-res). Each scaling axis (data, model size, training length, resolution)
+      was reported to help.</p></div>
+    <div class="card"><h4>Understanding &amp; anticipation</h4><p class="small">Reported state-of-the-art results on motion understanding (≈77% on SSv2 with a frozen
+      backbone) and on <b>action anticipation</b> (Epic-Kitchens-100). When aligned with an LLM, it gave strong video question-answering results.</p></div>
+    <div class="card"><h4>V-JEPA 2-AC (action-conditioned)</h4><p class="small">Freeze the encoder and train a new <b>action-conditioned predictor</b>
+      $s_{t+1}=P(s_t, a_t)$ on a small amount (&lt;62 hours) of unlabelled robot interaction video from the DROID dataset.</p></div>
+    <div class="card"><h4>Zero-shot robot planning</h4><p class="small">Given a goal <i>image</i>, encode it to $s_g$ and search for actions whose predicted future
+      embedding is closest to it. Reported to pick and place objects on robot arms in new labs, with no task-specific training or reward.</p></div>
+  </div>
+  $$a^*_{1:H}=\arg\min_{a_{1:H}}\;\big\|\hat s_{H}(s_0,a_{1:H})-s_g\big\|_1,\qquad \hat s_{k+1}=P(\hat s_k,a_k)$$
+  <p>This is <b>model-predictive control</b>. The arg-min is found with the <b>Cross-Entropy Method</b>: sample many action sequences, keep the best
+    few, refit a Gaussian, repeat, execute the first action, then re-plan. Here it is on a toy latent world:</p>
+  <div class="demo">
+    <span class="demo-title">Planning in latent space with CEM</span>
+    <div class="controls"><button class="btn primary" id="cemRun">▶ Plan &amp; execute</button><button class="btn" id="cemGoal">🎯 new goal</button>
+      <label>samples / iter <input type="range" id="cemN" min="16" max="256" step="16" value="96"><output for="cemN"></output></label></div>
+    <canvas id="cemCanvas" height="340"></canvas>
+    <p class="caption">The agent (amber) lives in a 2-D latent space with an obstacle-like "energy wall" (red). Faint lines are sampled action sequences rolled out
+      through the predictor, green ones are the elites. Each step, CEM refits its sampling distribution to the elites, the first action is executed, and the agent re-plans,
+      exactly the loop used with V-JEPA 2-AC, but in 2-D instead of 1024-D.</p>
+  </div>
+</section>
+
+<!-- =============================================================== -->
+<section>
+  <span class="section-num">09</span>
+  <h2 id="family">The JEPA family &amp; limitations</h2>
+  <div class="table-wrap"><table class="data">
+    <tr><th>Model</th><th>Year</th><th>Idea</th></tr>
+    <tr><td>I-JEPA</td><td>2023</td><td>Images: predict representations of large target blocks from a context block (ViT, EMA target).</td></tr>
+    <tr><td>MC-JEPA</td><td>2023</td><td>Jointly learn optical flow (motion) and content features.</td></tr>
+    <tr><td><b>V-JEPA</b></td><td>2024</td><td>Video: spacetime tube masking, feature prediction, frozen evaluation.</td></tr>
+    <tr><td>V-JEPA 2 / 2-AC</td><td>2025</td><td>Scaled video pre-training, plus an action-conditioned predictor for planning.</td></tr>
+    <tr><td>Other JEPAs</td><td>2023–</td><td>Audio (A-JEPA), point clouds, graphs, and language-model variants (LLM-JEPA) apply the same latent-prediction idea.</td></tr>
+  </table></div>
+  <div class="grid2">
+    <div class="callout tip"><b>Strengths</b>
+      <ul><li>No pixel decoder, no augmentations, no negatives</li><li>Learns motion and dynamics, not only appearance</li><li>Frozen features transfer broadly</li><li>Cheap encoder pass (only ~10% of tokens)</li><li>Representations can be used directly for prediction and planning</li></ul></div>
+    <div class="callout warn"><b>Limitations / open questions</b>
+      <ul><li>Can't generate pixels, so its predictions are hard to visualize directly (you need a separate decoder)</li><li>Collapse avoidance is empirical, and dimensional collapse is possible</li><li>Short clips (~2–4 s), so long-horizon reasoning needs hierarchy</li><li>Planning so far uses short horizons and image goals</li><li>Benchmarks rely on probes, and results depend on probe design</li></ul></div>
+  </div>
+  <div class="callout idea"><b>The big idea in one sentence</b> Don't ask a model to imagine every pixel of what's hidden. Ask it to predict
+    the <i>meaning</i> of what's hidden, as judged by a slowly evolving version of itself. Representations that make that possible turn out to capture
+    objects, motion and physics.</div>
+
+
+</section>
+<section class="field-notes">
+  <span class="section-num">10</span>
+  <h2 id="vjepa-field-notes">Field notes: practical tips, capacity &amp; stories</h2>
+  <div class="notes-grid">
+    <div class="note-card tip"><h4><span class="icon o">✦</span>Tips for using &amp; training V-JEPA-style models</h4><ul>
+      <li><b>Use the backbone frozen first.</b> Train an attentive probe (minutes to hours). Fine-tune end-to-end only if the probe plateaus, with a low lr and layer-wise lr decay.</li>
+      <li><b>Match the pre-training clip format:</b> same number of frames, temporal stride and resolution. For images, repeat the frame to fill the tubelet depth.</li>
+      <li><b>Generate masks in the data loader</b> (on CPU workers), not on the GPU training loop. Mask sampling with rejection of degenerate masks is surprisingly costly.</li>
+      <li><b>Layer-normalize the targets</b> and use L1. Keep the EMA schedule ending at 1.0 so the target freezes as training converges.</li>
+      <li><b>Monitor for collapse:</b> track the per-dimension std of the encoder features and an effective-rank metric (e.g. RankMe). A falling rank is an early warning.</li>
+      <li><b>Large batches</b> (thousands of clips) and long schedules matter. Self-supervised video learning is data-hungry.</li>
+    </ul></div>
+    <div class="note-card cap"><h4><span class="icon q">▦</span>Capacity: where does the compute go?</h4><ul>
+      <li>Per clip with ViT-H (≈630M params): <b>target encoder</b> forward over 1568 tokens ≈ $2\cdot0.63\text{e}9\cdot1568\approx2.0$ TFLOP.</li>
+      <li><b>Context encoder</b> forward+backward over ~157 tokens ≈ $6\cdot0.63\text{e}9\cdot157\approx0.6$ TFLOP.</li>
+      <li><b>Predictor</b> (~22M params, ~1.7k tokens) ≈ 0.2 TFLOP.</li>
+      <li>Surprise: the <b>no-grad target encoder is the most expensive part</b>, because it sees 10× more tokens. Total ≈ 2.8 TFLOP/clip (+ attention), versus ~6 TFLOP/clip for full-token training with a pixel decoder.</li>
+      <li>Batch 3072 × 90k steps ≈ 2.8e8 clips ≈ 8e20 FLOPs, i.e. on the order of a thousand H100-hours at good utilization (a rough estimate; data loading and video decoding are often the real bottleneck).</li>
+    </ul></div>
+    <div class="note-card myth"><h4><span class="icon v">?</span>Common misconceptions</h4><ul>
+      <li>"V-JEPA generates video." No. It predicts <i>embeddings</i>. To see pixels you'd need to train a separate decoder on its features.</li>
+      <li>"The predictor is thrown away, so it doesn't matter." It matters a lot: it absorbs the prediction task so the encoder learns general features. V-JEPA 2-AC trains a <i>new</i> action-conditioned predictor for planning.</li>
+      <li>"JEPA is contrastive." There are no negative pairs. Collapse is avoided architecturally (EMA, stop-grad, predictor).</li>
+      <li>"Masking 90% is wasteful." It's the opposite: the encoder processes only 10% of tokens, which makes training cheaper.</li>
+    </ul></div>
+  </div>
+  <h3 id="vjepa-anecdotes">Anecdotes</h3>
+  <div class="anecdotes">
+    <div class="anecdote"><span class="year">2016</span><h5>The cake</h5>At NeurIPS 2016 Yann LeCun described intelligence as a cake: self-supervised learning is the bulk of the cake, supervised learning the icing,
+      and reinforcement learning the cherry on top. JEPA is his group's attempt to bake the cake.</div>
+    <div class="anecdote"><span class="year">2018</span><h5>"World Models"</h5>Ha &amp; Schmidhuber trained agents inside a learned model of a video game, a "dream", and transferred the policy back to the real game.
+      The idea of learning and then planning inside a world model is what V-JEPA 2-AC pursues with real robots.</div>
+    <div class="anecdote"><span class="year">2020</span><h5>BYOL shouldn't have worked</h5>When DeepMind's BYOL learned strong features with no negative pairs, many researchers expected collapse and doubted the result.
+      The online/target asymmetry (predictor + EMA) turned out to be enough. JEPA inherits exactly this recipe.</div>
+    <div class="anecdote"><span class="year">2023</span><h5>I-JEPA: a ViT-Huge in under 72 hours</h5>The image predecessor reported pre-training a ViT-H/14 on ImageNet with 16 A100 GPUs in under 72 hours, much less compute than comparable methods,
+      because it encodes only part of the image and needs no augmentation pipeline.</div>
+    <div class="anecdote"><span class="year">2022–2025</span><h5>The LLM debate</h5>LeCun has argued repeatedly that autoregressive LLMs alone won't reach human-level intelligence, because they lack grounded world models,
+      persistent memory and planning. V-JEPA is a concrete research bet on that view. The debate between "scale next-token prediction" and "predict in latent space" is very much open.</div>
+  </div>
+  <h3 id="vjepa-faq">Deeper questions (FAQ)</h3>
+  <div class="faq">
+    <details><summary>How is V-JEPA different from VideoMAE in one line?</summary><p>Same masking idea, different target: VideoMAE regresses <b>normalized pixels</b> of
+      the masked tubelets with a pixel decoder, while V-JEPA regresses the <b>EMA encoder's features</b> with a predictor. That change is what makes frozen features strong.</p></details>
+    <details><summary>Why does the predictor need position embeddings on the mask tokens?</summary><p>Without them every mask token would be identical, and the predictor
+      couldn't know <i>which</i> location (and time) to predict. The position embedding is the "question": what is at (t, y, x)?</p></details>
+    <details><summary>Could you use text with V-JEPA?</summary><p>Pre-training uses no text. Afterwards you can align it with language. V-JEPA 2 was connected to an LLM for video question
+      answering, much like a vision encoder in a VLM (see the <a href="generative.html#vlm">VLM section</a>).</p></details>
+    <details><summary>Why predict in feature space instead of using contrastive negatives?</summary><p>Negatives need large batches or memory banks and push apart samples
+      that may be semantically similar. Contrastive objectives also lean on augmentations to define "same". Feature prediction defines the task purely by <i>what is hidden</i>,
+      which suits video well, where motion is the signal you don't want augmentations to destroy.</p></details>
+    <details><summary>Is the EMA target ever "wrong" early in training?</summary><p>Yes. At the start the target encoder is random, so the targets are random features. Learning still
+      works, because predicting even random-but-consistent features of hidden regions requires understanding the visible ones. The targets improve as the EMA absorbs the
+      student's progress, so the curriculum bootstraps itself.</p></details>
+  </div>
+
+  <div class="nextprev">
+    <a href="training.html"><small>Previous</small>← Fine-tune · Distil · Quantize</a>
+    <a class="next" href="index.html"><small>Back to</small>Home →</a>
+  </div>
+</section>
+
+</main>
+</div>
+</body>
+</html>

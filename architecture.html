@@ -1,0 +1,590 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>The Complete Transformer Architecture — Transformers, Visually</title>
+<link rel="icon" type="image/svg+xml" href="assets/favicon.svg">
+<link rel="canonical" href="https://transformersarch.github.io/architecture.html">
+<meta name="theme-color" content="#070b14">
+<meta property="og:type" content="website"><meta property="og:url" content="https://transformersarch.github.io/architecture.html"><meta property="og:title" content="The Complete Transformer Architecture — Transformers, Visually">
+<meta property="og:description" content="Interactive, animated deep dives into Transformers: attention, multimodal generation, fine-tuning, distillation, quantization and V-JEPA."><meta name="twitter:card" content="summary">
+<meta name="description" content="Interactive, animated deep dives into Transformers: attention, multimodal generation, fine-tuning, distillation, quantization and V-JEPA.">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&family=JetBrains+Mono:wght@400;500;700&display=swap">
+<link rel="stylesheet" href="assets/css/style.css">
+<script defer src="assets/js/capacity.js"></script>
+<script defer src="assets/js/common.js"></script>
+<script defer src="assets/js/architecture.js"></script>
+<style>
+  #archSvg { width: 100%; height: auto; }
+  #archInfo { min-height: 7.5em; }
+  .bpe-words { display: flex; flex-wrap: wrap; gap: .5rem; }
+  .bpe-word { background: #0a1120; border: 1px solid var(--line); border-radius: 8px; padding: .3rem .5rem; font: .85rem var(--mono); }
+  .bpe-word .sym { display: inline-block; padding: .05rem .25rem; margin: 0 1px; border-radius: 4px; background: rgba(167,139,250,.18); transition: background .4s; }
+  .bpe-word .sym.new { background: rgba(245,165,36,.55); color: #1a1205; }
+  .bpe-word .cnt { color: var(--dim); font-size: .75rem; margin-left: .3rem; }
+  .merges { font: .82rem var(--mono); color: var(--muted); max-height: 9em; overflow-y: auto; }
+  .gen-seq { display: flex; flex-wrap: wrap; gap: .35rem; align-items: center; min-height: 2.4rem; }
+  .kv-grid { display: grid; gap: 3px; }
+  .kv-grid div { height: 12px; border-radius: 2px; }
+  .moe-wrap canvas { width: 100%; }
+  #blockStepper .mat-row { justify-content: flex-start; }
+</style>
+</head>
+<body>
+
+<header class="hero">
+  <div class="eyebrow">Part 1 · Architecture</div>
+  <h1>The complete <span class="grad-text">Transformer</span>, block by block</h1>
+  <p class="lead">We'll follow one sentence through the whole model: tokenized, embedded, given a position, mixed by
+    attention, transformed by feed-forward layers, normalized, stacked and finally turned back into a probability
+    for the next word. Every widget below runs real arithmetic in your browser.</p>
+</header>
+
+<div class="layout">
+<aside class="toc"></aside>
+<main class="content">
+
+<!-- ================================================================== -->
+<section id="s-overview">
+  <span class="section-num">01</span>
+  <h2 id="big-picture">The big picture</h2>
+  <p>The Transformer (Vaswani et al., 2017, <i>"Attention Is All You Need"</i>) replaced recurrence with
+    <b>attention</b>. An RNN reads a sentence one word at a time and squeezes everything it has seen into a single
+    hidden state. A Transformer lets <b>every token look at every other token directly</b>, in parallel. That one change
+    made training massively parallel on GPUs, and made long-range relationships as easy to learn as short ones.</p>
+  <p>The original model is an <b>encoder–decoder</b> built for translation. The <span class="k">encoder</span> reads
+    the source sentence and builds contextual representations. The <span class="v">decoder</span> generates the target
+    one token at a time, looking at its own previous outputs (masked self-attention) and at the encoder's
+    output (cross-attention). <b>Click any block</b> in the diagram to read what it does, or press <i>Animate data flow</i>.</p>
+
+  <div class="demo">
+    <span class="demo-title">Interactive architecture map</span>
+    <div class="controls">
+      <button class="btn primary" id="archPlay">▶ Animate data flow</button>
+      <span class="btn-group pill-tabs" id="archVariant">
+        <button class="btn" data-v="encdec">Encoder–Decoder (original)</button>
+        <button class="btn" data-v="dec">Decoder-only (GPT / Llama)</button>
+        <button class="btn" data-v="enc">Encoder-only (BERT)</button>
+      </span>
+    </div>
+    <div class="two-col" style="grid-template-columns: 1.25fr 1fr;">
+      <svg id="archSvg" class="svg-diagram" viewBox="0 0 560 640"></svg>
+      <div class="step-explain" id="archInfo"><h4>Click a block</h4><p class="muted">Each component is explained
+        here, with a link to its deep-dive section further down the page.</p></div>
+    </div>
+  </div>
+
+  <div class="grid3">
+    <div class="card"><h4>Shapes to remember</h4>
+      <p class="small">$n$ = sequence length, $d$ = model width ($d_\text{model}$), $h$ = heads, $d_k=d/h$,
+        $V$ = vocabulary size, $L$ = layers. The residual stream is always $n\times d$.</p></div>
+    <div class="card"><h4>Running example</h4>
+      <p class="small">Source: <code>the cat sat on the mat</code>. In the tiny worked examples, $d=4$ so every
+        number fits on screen. Real models use $d$ = 768 to 16 384.</p></div>
+    <div class="card"><h4>Two halves</h4>
+      <p class="small"><b class="v">Attention</b> moves information <i>between</i> positions.
+        The <b class="o">feed-forward network</b> processes each position <i>independently</i>. Everything else
+        (norms, residuals) keeps training stable.</p></div>
+  </div>
+</section>
+
+<!-- ================================================================== -->
+<section id="s-token">
+  <span class="section-num">02</span>
+  <h2 id="tokenization">Tokenization: text → integers</h2>
+  <p>Neural networks can't read characters. They need integers that index a table. Using whole words gives a huge
+    vocabulary, and new words can't be represented at all. Using characters makes sequences very long. <b>Subword
+    tokenization</b> sits between the two: frequent words get one token, and rare words split into pieces
+    (<code>unbelievable → un · believ · able</code>).</p>
+
+  <h3 id="bpe">Byte-Pair Encoding, live</h3>
+  <p>BPE (Sennrich et al., 2016; used byte-level in GPT-2 onwards) starts from single characters and repeatedly
+    <b>merges the most frequent adjacent pair</b> into a new symbol. Each merge becomes a vocabulary entry, and the
+    ordered merge list <i>is</i> the tokenizer. Press <i>Merge</i> and watch.</p>
+
+  <div class="demo">
+    <span class="demo-title">BPE trainer</span>
+    <div class="controls">
+      <label>Corpus <select id="bpeCorpus">
+        <option value="low lower lowest newer newest wider widest low low lower newest newest">low / lower / newest…</option>
+        <option value="the cat sat on the mat the cat ate the rat that sat on the hat">the cat sat on the mat…</option>
+        <option value="unhappy unhappily happiness happy unhelpful helpful helpfully unkind kindness kindly">un- / -ness / -ly</option>
+      </select></label>
+      <button class="btn primary" id="bpeStep">Merge most frequent pair</button>
+      <button class="btn" id="bpeRun">Run 10 merges</button>
+      <button class="btn" id="bpeReset">Reset</button>
+    </div>
+    <div class="two-col">
+      <div>
+        <h4>Words (split into current symbols) × frequency</h4>
+        <div class="bpe-words" id="bpeWords"></div>
+      </div>
+      <div>
+        <h4>Top pair counts</h4>
+        <div id="bpePairs"></div>
+        <h4>Learned merges (in order)</h4>
+        <div class="merges" id="bpeMerges"></div>
+      </div>
+    </div>
+    <div style="margin-top:1rem">
+      <label class="muted small">Tokenize new text with the merges learned so far:
+        <input type="text" id="bpeInput" value="lowest newer unhappiness" style="width: 18em"></label>
+      <div class="tokens" id="bpeOut"></div>
+    </div>
+    <p class="caption">"_" marks the end of a word (GPT-2 marks a word <i>start</i> with "Ġ" instead). Real tokenizers train on
+      terabytes of text and do 30k–200k merges, but the algorithm is exactly this loop.</p>
+  </div>
+
+  <div class="table-wrap"><table class="data">
+    <tr><th>Tokenizer</th><th>Idea</th><th>Used by</th><th>Vocab</th></tr>
+    <tr><td>Byte-level BPE</td><td>Run BPE over raw UTF-8 bytes, so no text is ever "unknown"</td><td>GPT-2/3/4, Llama 3</td><td>50k–200k</td></tr>
+    <tr><td>WordPiece</td><td>Merge the pair that most increases corpus likelihood, not raw frequency</td><td>BERT</td><td>30k</td></tr>
+    <tr><td>Unigram LM (SentencePiece)</td><td>Start huge, prune tokens that least hurt likelihood; tokenization is probabilistic</td><td>T5, Llama 1/2 (BPE mode)</td><td>32k–256k</td></tr>
+  </table></div>
+  <div class="callout warn"><b>Why tokenization matters</b>Many "LLM weaknesses" are really tokenizer artifacts:
+    counting letters in <code>strawberry</code> (the model sees 2–3 tokens, not 10 letters), arithmetic on
+    numbers split unevenly, and non-English text costing 2–4× more tokens.</div>
+</section>
+
+<!-- ================================================================== -->
+<section id="s-embed">
+  <span class="section-num">03</span>
+  <h2 id="embeddings">Embeddings: integers → vectors</h2>
+  <p>Each token id selects one row of a learned matrix $E\in\mathbb{R}^{V\times d}$. Mathematically, it's a one-hot
+    vector times the matrix. In practice it's just an array lookup:</p>
+  $$x_i = \text{onehot}(t_i)\,E = E[t_i,:]\in\mathbb{R}^{d}$$
+  <p>During training, gradients push tokens that appear in similar contexts towards similar vectors. Directions in
+    this space come to mean things. The classic demo is $\vec{\text{king}}-\vec{\text{man}}+\vec{\text{woman}}\approx\vec{\text{queen}}$.</p>
+
+  <div class="demo">
+    <span class="demo-title">Embedding lookup &amp; semantic space</span>
+    <div class="two-col">
+      <div>
+        <h4>Lookup</h4>
+        <div class="tokens" id="embTokens"></div>
+        <div id="embTable"></div>
+        <p class="caption">Click a token: its id selects a row of $E$ (toy $V=10$, $d=6$).</p>
+      </div>
+      <div>
+        <h4>2-D projection of a toy embedding space</h4>
+        <canvas id="embCanvas" height="300"></canvas>
+        <div class="controls">
+          <button class="btn" data-an="king,man,woman">king − man + woman</button>
+          <button class="btn" data-an="paris,france,italy">paris − france + italy</button>
+          <button class="btn" data-an="walking,walk,swim">walking − walk + swim</button>
+        </div>
+      </div>
+    </div>
+  </div>
+  <div class="callout idea"><b>Details that matter</b>
+    <ul>
+      <li><b>Scaling:</b> the original paper multiplies embeddings by $\sqrt{d}$ so they aren't drowned out by the positional encodings.</li>
+      <li><b>Weight tying:</b> many models reuse $E^\top$ as the output projection (unembedding), which saves $V\cdot d$ parameters. For GPT-2 that's 38.6M of its 124M.</li>
+      <li><b>Size:</b> Llama 3's 128 256 × 4096 table alone holds 525M parameters.</li>
+    </ul></div>
+</section>
+
+<!-- ================================================================== -->
+<section id="s-pos">
+  <span class="section-num">04</span>
+  <h2 id="positional">Positional encoding: where is each token?</h2>
+  <p>Attention is <b>permutation-equivariant</b>. Shuffle the input tokens and the outputs shuffle the same way, with
+    the values themselves unchanged. Without position information, "dog bites man" and "man bites dog" would look identical.
+    So we inject position.</p>
+
+  <h3 id="sinusoidal">Sinusoidal encoding (original Transformer)</h3>
+  $$PE_{(p,\,2i)}=\sin\!\Big(\frac{p}{10000^{2i/d}}\Big),\qquad PE_{(p,\,2i+1)}=\cos\!\Big(\frac{p}{10000^{2i/d}}\Big)$$
+  <p>Each pair of dimensions is a clock hand spinning at a different speed. Low dimensions spin fast (fine
+    position) and high dimensions spin slowly (coarse position), much like the digits of a binary counter, only smooth. A key
+    property is that $PE_{p+k}$ is a <b>rotation</b> of $PE_p$ that depends only on $k$, which makes relative offsets easy to learn.</p>
+
+  <div class="demo">
+    <span class="demo-title">Sinusoidal PE heatmap</span>
+    <div class="controls">
+      <label>d<sub>model</sub> <input type="range" id="peD" min="16" max="256" step="16" value="128"><output for="peD"></output></label>
+      <label>positions <input type="range" id="peN" min="16" max="200" step="4" value="100"><output for="peN"></output></label>
+    </div>
+    <canvas id="peCanvas" height="260"></canvas>
+    <canvas id="peWaves" height="160" style="margin-top:.8rem"></canvas>
+    <p class="caption" id="peReadout">Hover over the heatmap to read a value. Rows = positions, columns = dimensions. Bottom: dims 0, 2, 6 and 14 plotted over position. Each one is a sine of a different wavelength.</p>
+  </div>
+
+  <h3 id="rope">RoPE: rotary position embeddings (Llama, Mistral, Qwen, …)</h3>
+  <p>RoPE (Su et al., 2021) doesn't <i>add</i> anything to the embeddings. It <b>rotates</b> the query and key
+    vectors, pair of dimensions by pair, through an angle proportional to the position:</p>
+  $$\begin{pmatrix}q'_{2i}\\ q'_{2i+1}\end{pmatrix}=\begin{pmatrix}\cos m\theta_i & -\sin m\theta_i\\ \sin m\theta_i & \cos m\theta_i\end{pmatrix}\begin{pmatrix}q_{2i}\\ q_{2i+1}\end{pmatrix},\qquad \theta_i = 10000^{-2i/d}$$
+  <p>Because rotations compose, $\langle R_m q, R_n k\rangle = \langle q, R_{n-m}k\rangle$. The attention score
+    depends only on the <b>relative distance</b> $n-m$. Try it: move both positions together and the dot product
+    doesn't change.</p>
+  <div class="demo">
+    <span class="demo-title">RoPE rotation</span>
+    <div class="controls">
+      <label>query position m <input type="range" id="ropeM" min="0" max="20" value="3"><output for="ropeM"></output></label>
+      <label>key position n <input type="range" id="ropeN" min="0" max="20" value="5"><output for="ropeN"></output></label>
+      <label>θ <input type="range" id="ropeT" min="0.05" max="1" step="0.05" value="0.35"><output for="ropeT"></output></label>
+      <button class="btn" id="ropeShift">Shift both +1</button>
+    </div>
+    <div class="two-col">
+      <canvas id="ropeCanvas" height="280"></canvas>
+      <div>
+        <div class="stat-row">
+          <div class="stat"><div class="label">n − m</div><div class="value" id="ropeRel">2</div></div>
+          <div class="stat"><div class="label">⟨Rₘq, Rₙk⟩</div><div class="value o" id="ropeDot">0</div></div>
+        </div>
+        <p class="small muted">The <span class="q">amber</span> arrow is $q$ rotated by $m\theta$ and the <span class="k">cyan</span> arrow is $k$
+          rotated by $n\theta$. Only the angle <i>between</i> them, $(n-m)\theta$, plus the original angle, sets the score. Real models apply
+          this independently to $d/2$ pairs at $d/2$ different frequencies.</p>
+      </div>
+    </div>
+  </div>
+  <div class="table-wrap"><table class="data">
+    <tr><th>Scheme</th><th>How</th><th>Extrapolates?</th><th>Seen in</th></tr>
+    <tr><td>Learned absolute</td><td>Trainable vector per position, added</td><td>No (fixed max length)</td><td>BERT, GPT-2</td></tr>
+    <tr><td>Sinusoidal</td><td>Fixed sin/cos, added</td><td>Somewhat</td><td>Original Transformer</td></tr>
+    <tr><td>RoPE</td><td>Rotate q, k by position</td><td>With scaling tricks (NTK, YaRN, position interpolation)</td><td>Llama, Mistral, Qwen, Gemma</td></tr>
+    <tr><td>ALiBi</td><td>Add a −slope·distance bias to attention scores</td><td>Yes, well</td><td>BLOOM, MPT</td></tr>
+  </table></div>
+</section>
+
+<!-- ================================================================== -->
+<section id="s-attn">
+  <span class="section-num">05</span>
+  <h2 id="attention-summary">Attention in one paragraph</h2>
+  <p>Each token emits a <b class="q">query</b> ("what am I looking for?"), a <b class="k">key</b> ("what do I
+    contain?") and a <b class="v">value</b> ("what will I give you if you attend to me?"). A token's new representation
+    is a weighted average of all values, weighted by how well its query matches each key:</p>
+  $$\text{Attention}(Q,K,V)=\operatorname{softmax}\!\left(\frac{QK^\top}{\sqrt{d_k}}\right)V,\qquad Q=XW_Q,\;K=XW_K,\;V=XW_V$$
+  <p><b>Multi-head</b> attention runs $h$ of these in parallel on $d/h$-dimensional slices, concatenates the
+    results and projects with $W_O$. The <a href="attention.html">Attention page</a> takes this apart number by
+    number, with a step-through calculator and many examples.</p>
+  <div class="callout tip"><b>Mental model: the residual stream</b>Think of the $n\times d$ matrix flowing up through
+    the network as a shared whiteboard. Each attention layer <i>reads</i> from it, moves information between
+    positions, and <i>adds</i> the result back. Each FFN reads one position, computes something, and adds it back.
+    Nothing is ever overwritten, only added to.</div>
+</section>
+
+<!-- ================================================================== -->
+<section id="s-norm">
+  <span class="section-num">06</span>
+  <h2 id="residual-norm">Residual connections &amp; Layer Normalization</h2>
+  <h3 id="residuals">Residuals: the gradient highway</h3>
+  <p>Every sub-layer is wrapped as $x \leftarrow x + F(x)$. During backpropagation, $\frac{\partial}{\partial x}(x+F(x)) = I + \frac{\partial F}{\partial x}$.
+    The identity term lets the gradient flow straight down even through 100+ layers. Without it, gradients
+    shrink (or blow up) multiplicatively with depth.</p>
+  <div class="demo">
+    <span class="demo-title">Gradient norm through depth (simulation)</span>
+    <div class="controls">
+      <label>layers <input type="range" id="resL" min="4" max="96" step="4" value="48"><output for="resL"></output></label>
+      <label>per-layer Jacobian gain <input type="range" id="resG" min="0.6" max="1.2" step="0.02" value="0.85"><output for="resG"></output></label>
+    </div>
+    <canvas id="resCanvas" height="220"></canvas>
+    <p class="caption">Each layer multiplies the gradient by a random Jacobian whose typical gain you set.
+      <span class="r">Without residuals</span> the norm decays (or explodes) exponentially. <span class="o">With residuals</span> it
+      stays close to 1, because the identity path is always there and each branch is scaled by $1/\sqrt{L}$ (the same trick as GPT-2's residual initialization).</p>
+  </div>
+
+  <h3 id="layernorm">LayerNorm, step by step</h3>
+  <p>LayerNorm normalizes <b>each token's vector on its own</b> (across the $d$ features, not across the batch):</p>
+  $$\mu=\frac1d\sum_j x_j,\quad \sigma^2=\frac1d\sum_j (x_j-\mu)^2,\quad \text{LN}(x)_j=\gamma_j\frac{x_j-\mu}{\sqrt{\sigma^2+\epsilon}}+\beta_j$$
+  <div class="demo">
+    <span class="demo-title">LayerNorm calculator</span>
+    <div class="controls">
+      <label>shift input <input type="range" id="lnShift" min="-5" max="5" step="0.5" value="2"><output for="lnShift"></output></label>
+      <label>scale input <input type="range" id="lnScale" min="0.2" max="6" step="0.2" value="3"><output for="lnScale"></output></label>
+      <label>γ <input type="range" id="lnGamma" min="0.2" max="2" step="0.1" value="1"><output for="lnGamma"></output></label>
+      <label>β <input type="range" id="lnBeta" min="-1" max="1" step="0.1" value="0"><output for="lnBeta"></output></label>
+      <span class="btn-group pill-tabs" id="lnMode"><button class="btn" data-v="ln">LayerNorm</button><button class="btn" data-v="rms">RMSNorm</button></span>
+    </div>
+    <canvas id="lnCanvas" height="230"></canvas>
+    <div class="formula" id="lnMath"></div>
+  </div>
+  <p><b>RMSNorm</b> (used by Llama and most modern LLMs) drops the mean subtraction and $\beta$:
+    $\text{RMSNorm}(x)=\gamma\odot x/\sqrt{\tfrac1d\sum x_j^2+\epsilon}$. It's cheaper and works just as well.</p>
+  <div class="grid2">
+    <div class="card"><h3>Post-LN (original)</h3><p class="small">$x \leftarrow \text{LN}(x + F(x))$. The norm sits
+      on the residual path, so gradients near the input are small at initialization. It needs learning-rate warm-up
+      and gets unstable when very deep.</p></div>
+    <div class="card"><h3>Pre-LN (GPT-2 onward)</h3><p class="small">$x \leftarrow x + F(\text{LN}(x))$. The residual
+      path is a clean identity, so training is far more stable. A final LN comes before the output head. Almost all modern
+      LLMs use this.</p></div>
+  </div>
+</section>
+
+<!-- ================================================================== -->
+<section id="s-ffn">
+  <span class="section-num">07</span>
+  <h2 id="ffn">The feed-forward network (MLP)</h2>
+  <p>After attention has mixed information <i>across</i> tokens, the FFN processes <b>each token independently</b>
+    with the same two-layer MLP. It widens to $d_\text{ff}\approx 4d$, applies a non-linearity, and projects back:</p>
+  $$\text{FFN}(x)=\phi(xW_1+b_1)\,W_2+b_2,\qquad W_1\in\mathbb{R}^{d\times d_\text{ff}},\;W_2\in\mathbb{R}^{d_\text{ff}\times d}$$
+  $$\text{SwiGLU}(x)=\big(\text{SiLU}(xW_\text{gate})\odot xW_\text{up}\big)W_\text{down}\quad\text{(Llama, Mistral, PaLM)}$$
+  <p>FFNs hold about <b>two-thirds of a Transformer's parameters</b>. Interpretability work (Geva et al., 2021) shows
+    they behave like <b>key–value memories</b>. Each row of $W_1$ is a pattern detector ("key") and the matching row of
+    $W_2$ is what gets written into the residual stream when that pattern fires ("value"). Much factual
+    recall lives here.</p>
+  <div class="demo">
+    <span class="demo-title">Activation functions</span>
+    <div class="controls btn-group" id="actPick">
+      <button class="btn active" data-act="relu">ReLU</button>
+      <button class="btn active" data-act="gelu">GELU</button>
+      <button class="btn active" data-act="silu">SiLU / Swish</button>
+      <button class="btn" data-act="glu">SwiGLU gate (x·SiLU(x))</button>
+    </div>
+    <canvas id="actCanvas" height="240"></canvas>
+    <p class="caption">GELU and SiLU are smooth and let small negative values through, which gives better gradients than ReLU's hard
+      zero. In a gated unit (GLU) one projection decides <i>how much</i> of the other projection passes through.</p>
+  </div>
+
+  <h3 id="moe">Mixture of Experts (MoE)</h3>
+  <p>Modern frontier models (Mixtral, DeepSeek-V3, and reportedly many closed models) replace the single FFN with
+    $E$ expert FFNs and a <b>router</b>. Each token goes only to its top-$k$ experts. Total parameters grow, but the compute
+    per token stays roughly that of $k$ FFNs.</p>
+  $$g = \operatorname{softmax}(\operatorname{TopK}(xW_r)),\qquad y=\sum_{e\in\text{TopK}} g_e\,\text{FFN}_e(x)$$
+  <div class="demo moe-wrap">
+    <span class="demo-title">Router animation · 8 experts, top-2</span>
+    <canvas id="moeCanvas" height="260"></canvas>
+    <p class="caption">Tokens stream in on the left. The router sends each one to its two highest-scoring experts, and the gate weights set the line
+      thickness. Bar heights show expert load. Training adds an <b>auxiliary load-balancing loss</b> so no expert sits idle or overloaded.</p>
+  </div>
+</section>
+
+<!-- ================================================================== -->
+<section id="s-block">
+  <span class="section-num">08</span>
+  <h2 id="block-walkthrough">One full block, every number</h2>
+  <p>Here is a complete pre-LN encoder block on 3 tokens with $d=4$, one head, $d_\text{ff}=8$ and fixed random weights.
+    Step through it and watch the shapes and values change. The residual stream stays $3\times4$ the whole time.</p>
+  <div class="demo">
+    <span class="demo-title">Block walkthrough</span>
+    <div class="controls">
+      <button class="btn" id="blockReseed">🎲 New random weights</button>
+      <span class="muted small">tokens: <code>the</code> <code>cat</code> <code>sat</code></span>
+    </div>
+    <div id="blockStepper"></div>
+  </div>
+</section>
+
+<!-- ================================================================== -->
+<section id="s-dec">
+  <span class="section-num">09</span>
+  <h2 id="decoder">The decoder &amp; autoregressive generation</h2>
+  <p>A decoder block has the same parts plus two twists:</p>
+  <ol>
+    <li><b>Masked (causal) self-attention.</b> Position $t$ may only attend to positions $\le t$. A mask adds $-\infty$
+      to future scores before the softmax, so their weight becomes exactly 0. This is what lets us train on every position
+      in parallel without leaking the answer.</li>
+    <li><b>Cross-attention</b> (encoder–decoder models only). Queries come from the decoder and keys/values come from the
+      encoder output. This is how the French translation "looks at" the English sentence.</li>
+  </ol>
+  <div class="grid2">
+    <div class="card"><h3>Training: teacher forcing</h3><p class="small">Feed the whole target shifted right
+      (<code>&lt;bos&gt; le chat</code>) and predict every next token at once (<code>le chat assis</code>). One
+      forward pass gives $n$ losses. The causal mask makes this legitimate.</p></div>
+    <div class="card"><h3>Inference: one token at a time</h3><p class="small">Generate a token, append it, run again.
+      With a <b>KV cache</b>, each new step only computes $q,k,v$ for the newest token and reuses all past keys/values,
+      so a step costs $O(n)$ instead of $O(n^2)$.</p></div>
+  </div>
+
+  <div class="demo">
+    <span class="demo-title">Autoregressive loop with KV cache</span>
+    <div class="controls">
+      <button class="btn primary" id="genStep">Generate next token</button>
+      <button class="btn" id="genAuto">▶ Auto</button>
+      <button class="btn" id="genReset">Reset</button>
+      <span class="muted small" id="genInfo"></span>
+    </div>
+    <div class="gen-seq" id="genSeq"></div>
+    <div class="two-col" style="margin-top: 1rem">
+      <div><h4>Causal attention pattern (this step's row is highlighted)</h4><canvas id="genMask" height="230"></canvas></div>
+      <div><h4>KV cache per layer (grows by 1 column per token)</h4><canvas id="genKV" height="230"></canvas></div>
+    </div>
+  </div>
+</section>
+
+<!-- ================================================================== -->
+<section id="s-out">
+  <span class="section-num">10</span>
+  <h2 id="sampling">Output head, softmax &amp; sampling</h2>
+  <p>The final hidden state of the last position is projected to vocabulary size, $z = h_t W_U\in\mathbb{R}^V$ (the
+    <b>logits</b>), and turned into probabilities with a temperature-scaled softmax $p_i = e^{z_i/T}/\sum_j e^{z_j/T}$.
+    How we <i>choose</i> from $p$ changes the text a lot.</p>
+  <div class="demo">
+    <span class="demo-title">Next-token sampler</span>
+    <p class="mono small" style="margin-top:0">Prompt: <span class="muted">"The cat sat on the</span> ___"</p>
+    <div class="controls">
+      <label>temperature T <input type="range" id="sT" min="0.05" max="2.5" step="0.05" value="1"><output for="sT"></output></label>
+      <label>top-k <input type="range" id="sK" min="1" max="12" step="1" value="12"><output for="sK"></output></label>
+      <label>top-p <input type="range" id="sP" min="0.05" max="1" step="0.05" value="1"><output for="sP"></output></label>
+      <button class="btn primary" id="sDraw">Sample 20×</button>
+    </div>
+    <div class="two-col">
+      <div id="sBars"></div>
+      <div>
+        <div class="stat-row">
+          <div class="stat"><div class="label">entropy</div><div class="value" id="sEnt"></div></div>
+          <div class="stat"><div class="label">kept tokens</div><div class="value" id="sKept"></div></div>
+        </div>
+        <div class="tokens" id="sSamples"></div>
+        <p class="small muted">Low T sharpens towards greedy (always "mat"). High T flattens towards uniform. Top-k keeps the k best;
+          top-p (nucleus) keeps the smallest set whose probability sums to ≥ p, then renormalizes.</p>
+      </div>
+    </div>
+  </div>
+  <div class="grid3">
+    <div class="card"><h4>Greedy</h4><p class="small">Always pick the argmax. Deterministic, and prone to repetitive loops in open-ended text.</p></div>
+    <div class="card"><h4>Beam search</h4><p class="small">Keep the $B$ best partial sequences by total log-prob. Good for translation and ASR, bland for chat.</p></div>
+    <div class="card"><h4>Speculative decoding</h4><p class="small">A small draft model proposes $k$ tokens and the big model verifies them in one pass. The output distribution is identical, and decoding runs 2–3× faster. See <a href="generative.html#vllm">serving</a>.</p></div>
+  </div>
+</section>
+
+<!-- ================================================================== -->
+<section id="s-loss">
+  <span class="section-num">11</span>
+  <h2 id="training-objective">The training objective</h2>
+  <p>Language models minimize the <b>cross-entropy</b> between the predicted distribution and the true next token,
+    averaged over every position of every sequence:</p>
+  $$\mathcal{L} = -\frac1N\sum_{t}\log p_\theta(x_{t+1}\mid x_{\le t}),\qquad \text{perplexity}=e^{\mathcal{L}}$$
+  <div class="demo">
+    <span class="demo-title">Loss for a single prediction</span>
+    <div class="controls"><label>p(correct token) <input type="range" id="ceP" min="0.001" max="1" step="0.001" value="0.25"><output for="ceP"></output></label></div>
+    <canvas id="ceCanvas" height="200"></canvas>
+    <p class="caption" id="ceText"></p>
+  </div>
+  <p>The gradient of the loss with respect to the logits is beautifully simple, $\partial\mathcal{L}/\partial z = p - \text{onehot}(y)$:
+    push the correct logit up by $(1-p_y)$ and every other logit down by its probability.</p>
+</section>
+
+<!-- ================================================================== -->
+<section id="s-calc">
+  <span class="section-num">12</span>
+  <h2 id="param-calculator">Parameter, FLOP &amp; memory calculator</h2>
+  <p>Where do the billions of parameters live? For a decoder-only model with $L$ layers, width $d$, $n_\text{kv}$
+    key/value heads and FFN width $d_\text{ff}$:</p>
+  $$N \approx \underbrace{V d\,(1 \text{ or } 2)}_{\text{embed/unembed}} + L\Big(\underbrace{2d^2 + 2d\,n_\text{kv}d_k}_{\text{attention}} + \underbrace{(2\text{ or }3)\,d\,d_\text{ff}}_{\text{FFN}}\Big)$$
+  <div class="demo">
+    <span class="demo-title">Model calculator</span>
+    <div class="controls btn-group" id="calcPresets">
+      <button class="btn" data-p="gpt2">GPT-2 small</button>
+      <button class="btn" data-p="llama2">Llama-2 7B</button>
+      <button class="btn" data-p="llama3">Llama-3 8B</button>
+      <button class="btn" data-p="llama70">Llama-3 70B</button>
+      <button class="btn" data-p="gpt3">GPT-3 175B</button>
+    </div>
+    <div class="controls">
+      <label>vocab V <input type="number" id="cV" value="128256"></label>
+      <label>d<sub>model</sub> <input type="number" id="cD" value="4096"></label>
+      <label>layers L <input type="number" id="cL" value="32"></label>
+      <label>heads h <input type="number" id="cH" value="32"></label>
+      <label>KV heads <input type="number" id="cKV" value="8"></label>
+      <label>d<sub>ff</sub> <input type="number" id="cF" value="14336"></label>
+      <label><input type="checkbox" id="cGLU" checked> gated FFN (SwiGLU)</label>
+      <label><input type="checkbox" id="cTie"> tied embeddings</label>
+      <label>context <input type="number" id="cN" value="8192"></label>
+      <label>batch <input type="number" id="cB" value="1"></label>
+    </div>
+    <div class="stat-row" id="calcStats"></div>
+    <div id="calcBars"></div>
+    <p class="caption">FLOPs/token ≈ $2N$ forward (one multiply + one add per weight), and ≈ $6N$ for training (backward ≈ 2× forward).
+      KV cache = $2\cdot L\cdot n_\text{kv}\cdot d_k\cdot \text{context}\cdot\text{batch}\cdot$ bytes. Notice how GQA shrinks it.</p>
+  </div>
+</section>
+
+<!-- ================================================================== -->
+<section id="s-fam">
+  <span class="section-num">13</span>
+  <h2 id="families">Three families, one architecture</h2>
+  <div class="table-wrap"><table class="data">
+    <tr><th>Family</th><th>Attention</th><th>Objective</th><th>Good at</th><th>Examples</th></tr>
+    <tr><td class="k">Encoder-only</td><td>Bidirectional</td><td>Masked-LM: predict 15% hidden tokens</td><td>Classification, retrieval embeddings, NER</td><td>BERT, RoBERTa, DeBERTa, ModernBERT</td></tr>
+    <tr><td class="v">Decoder-only</td><td>Causal</td><td>Next-token prediction</td><td>Generation, chat, reasoning, code</td><td>GPT series, Llama, Mistral, Qwen, Claude-style LLMs</td></tr>
+    <tr><td class="o">Encoder–decoder</td><td>Bi (enc) + causal &amp; cross (dec)</td><td>Seq-to-seq / span corruption</td><td>Translation, summarization, ASR</td><td>Original Transformer, T5, BART, Whisper</td></tr>
+  </table></div>
+  <div class="callout tip"><b>The modern recipe (circa 2024–2026)</b> Decoder-only · pre-norm RMSNorm · RoPE · SwiGLU FFN ·
+    grouped-query attention · no biases · byte-level BPE with 100k+ vocab · often MoE FFNs · FlashAttention kernels ·
+    trained on 10T+ tokens. The core is still the 2017 block.</div>
+
+
+</section>
+<section class="field-notes">
+  <span class="section-num">14</span>
+  <h2 id="arch-field-notes">Field notes: limits, capacity, tricks &amp; stories</h2>
+  <p>Diagrams make the Transformer look clean. In practice, building and running one means respecting a set of hard limits, doing some back-of-envelope
+    arithmetic, and knowing a few tricks that engineers learned the hard way.</p>
+
+  <div class="notes-grid">
+    <div class="note-card limit"><h4><span class="icon r">⚠</span>Limitations of the architecture</h4><ul>
+      <li><b>Quadratic attention.</b> Compute grows as $O(n^2)$ in context length, and naive memory does too. A 1M-token context is ~1 000 000× the attention work of a 1k context.</li>
+      <li><b>Fixed compute per token.</b> Every token gets the same $L$ layers of computation. The model can't "think harder" about a hard token unless it writes intermediate tokens, which is why chain-of-thought helps.</li>
+      <li><b>Lost in the middle.</b> Models retrieve information at the start and end of long prompts better than in the middle (Liu et al., 2023). Put critical instructions at the start or end.</li>
+      <li><b>Length extrapolation.</b> Positions beyond the training length are out of distribution. RoPE models need scaling tricks (NTK-aware, YaRN, position interpolation) plus some long-context fine-tuning.</li>
+      <li><b>Hallucination is built into the objective.</b> Next-token prediction rewards <i>plausible</i> continuations, not <i>true</i> ones. Factuality must be added through data, retrieval or RL.</li>
+      <li><b>Tokenizer artifacts.</b> Spelling, character counting, arithmetic on long numbers and some languages suffer because the model never sees characters.</li>
+      <li><b>Exposure bias.</b> Training conditions on gold prefixes and inference on the model's own outputs, so early mistakes compound.</li>
+      <li><b>Instability at scale.</b> Big runs see loss spikes and divergence from attention-logit growth, bad data batches or low-precision overflow.</li>
+    </ul></div>
+    <div class="note-card tip"><h4><span class="icon o">✦</span>Tips &amp; tricks practitioners use</h4><ul>
+      <li><b>Pre-norm + RMSNorm + no biases</b> are the stable default for new models.</li>
+      <li><b>Warm-up, then cosine (or WSD) decay.</b> Use a few hundred to a few thousand warm-up steps. AdamW with β₂ = 0.95 is more stable than 0.999 for large models. Clip gradients at 1.0.</li>
+      <li><b>Scale residual-branch initialization</b> by $1/\sqrt{2L}$ (GPT-2) so the stream doesn't blow up with depth.</li>
+      <li><b>QK-norm or z-loss</b> keeps attention and output logits from drifting to huge values, a common cause of late-training divergence.</li>
+      <li><b>Hardware-friendly shapes.</b> Make $d$, $d_\text{ff}$ and the vocab size multiples of 64/128. Padding GPT-2's vocab from 50 257 to 50 304 gave a noticeable speed-up in nanoGPT.</li>
+      <li><b>BF16, not FP16,</b> for training (same exponent range as FP32, so no loss scaling). Use fused attention kernels (FlashAttention / SDPA) and <code>torch.compile</code>.</li>
+      <li><b>Sequence packing.</b> Concatenate short documents into full-length sequences, with a mask that blocks attention across document boundaries.</li>
+      <li><b>Tie embeddings for small models</b> (where the vocab matrix is a big share of parameters). Untie them for large ones.</li>
+    </ul></div>
+    <div class="note-card cap"><h4><span class="icon q">▦</span>Capacity planning rules of thumb</h4><ul>
+      <li><b>Parameters</b> ≈ $12\,L\,d^2$ (+ $Vd$ embeddings) for a standard block with $d_\text{ff}=4d$.</li>
+      <li><b>Weights in memory</b> ≈ 2 bytes/param in BF16: 7B → ~14 GB, 70B → ~140 GB. At INT4, divide by ~3.5.</li>
+      <li><b>FLOPs</b> ≈ $2N$ per generated token, $6N$ per <i>training</i> token. Training compute $C\approx 6ND$.</li>
+      <li><b>KV cache</b> = $2\cdot L\cdot n_\text{kv}\cdot d_k\cdot$bytes per token. Llama-3 8B: 2·32·8·128·2 B = <b>128 KB/token</b>, so 1 GB per 8k-token sequence.</li>
+      <li><b>Decode speed</b> ≈ memory bandwidth / bytes read per step. A 140 GB model on one 3.35 TB/s GPU tops out at ~20 tokens/s per stream, which is why batching matters so much.</li>
+      <li>Full planners: <a href="training.html#capacity">serving &amp; training capacity planner</a>, <a href="attention.html#attn-field-notes">KV-cache planner</a>.</li>
+    </ul></div>
+  </div>
+
+  <h3 id="arch-anecdotes">Anecdotes from the history of the Transformer</h3>
+  <div class="anecdotes">
+    <div class="anecdote"><span class="year">2017</span><h5>A Beatles pun and a name chosen for its sound</h5>The paper's title, "Attention Is All You Need", nods to the Beatles' "All You Need Is Love". Team members have said
+      that Llion Jones suggested the title and Jakob Uszkoreit picked the name "Transformer". The paper lists its eight authors as equal contributors in randomized order.</div>
+    <div class="anecdote"><span class="year">2017</span><h5>3.5 days on 8 GPUs</h5>The "big" Transformer that set the WMT'14 English→German state of the art trained for about <b>3.5 days on 8 NVIDIA P100s</b>.
+      Today's frontier models use tens of thousands of GPUs for months. The architecture has barely changed; what scaled was data and compute.</div>
+    <div class="anecdote"><span class="year">2019</span><h5>"Too dangerous to release"</h5>OpenAI initially withheld the full 1.5B GPT-2, citing misuse concerns, and released it in stages over 2019.
+      The debate it started about staged release and model access still shapes AI policy.</div>
+    <div class="anecdote"><span class="year">2023</span><h5>SolidGoldMagikarp</h5>Researchers found "glitch tokens", tokenizer entries such as Reddit usernames that appeared in the tokenizer's training data
+      but almost never in the model's. Asking GPT-3 to repeat them produced evasions, insults or unrelated words. Their embeddings had barely been trained.</div>
+    <div class="anecdote"><span class="year">2020</span><h5>The warm-up mystery solved</h5>The original Post-LN Transformer would diverge without learning-rate warm-up. Xiong et al. showed why: gradients
+      near the output are large at initialization in Post-LN. Moving the norm inside the residual branch (Pre-LN) made warm-up far less critical.</div>
+  </div>
+
+  <h3 id="arch-faq">Deeper questions (FAQ)</h3>
+  <div class="faq">
+    <details><summary>Why does the FFN expand to 4·d, and why does SwiGLU use 8/3·d?</summary><p>4× is an empirical sweet spot from the original paper:
+      wide enough to store many "key–value memories", small enough to stay cheap. SwiGLU has <i>three</i> matrices instead of two, so to keep the parameter count
+      equal, models shrink the hidden width to $\tfrac{2}{3}\cdot 4d = \tfrac{8}{3}d$ (Llama-2 7B: 11 008 ≈ 2.69 × 4096).</p></details>
+    <details><summary>Why did decoder-only models win over encoder–decoder?</summary><p>Several reasons compound. One objective (next token) works on any text with no
+      pairing. Every token gives a training signal (MLM uses only ~15%). Prompting turns every task into continuation. The KV cache makes generation
+      efficient. One stack is simpler to scale and parallelize. Encoder–decoders remain excellent for input→output tasks like translation and speech recognition (Whisper).</p></details>
+    <details><summary>If attention is "all you need", what is the MLP for?</summary><p>Attention is linear in the values: it can only <i>mix</i> existing vectors with
+      weights. The per-token non-linear computation (feature detection, storing facts, composing features) happens in the MLP. Remove the MLPs and you get a far weaker
+      model. Remove attention and tokens can't communicate. You need both.</p></details>
+    <details><summary>What does "the residual stream" actually contain?</summary><p>Interpretability work treats it as a high-dimensional communication bus.
+      Early layers write token identity and position, middle layers write increasingly abstract features (syntax, entities, facts), and late layers write
+      next-token predictions. Features are often <b>superposed</b>: more features than dimensions, stored in nearly orthogonal directions. Sparse autoencoders try to pull them apart.</p></details>
+    <details><summary>Why multiply embeddings by √d in the original paper?</summary><p>Embeddings were initialized with small variance (~1/d per entry), while
+      sinusoidal position encodings have entries of magnitude ~1. Scaling by √d puts token information on the same scale as position information, so neither drowns the other.</p></details>
+  </div>
+
+  <div class="nextprev">
+    <a href="index.html"><small>Back</small>Home</a>
+    <a class="next" href="attention.html"><small>Next</small>Attention deep dive →</a>
+  </div>
+</section>
+
+</main>
+</div>
+</body>
+</html>
